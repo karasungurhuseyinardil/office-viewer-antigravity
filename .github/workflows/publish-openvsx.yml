@@ -1,0 +1,40 @@
+# Publishes the .vsix attached to a GitHub Release to Open VSX.
+# Uses Open VSX trusted publishing (GitHub OIDC): no access token is stored anywhere.
+# Registered on open-vsx.org for repo karasungurhuseyinardil/office-viewer-antigravity,
+# workflow file "publish-openvsx.yml", environment "open-vsx".
+name: Publish to Open VSX
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish (e.g. v0.7.5)
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: open-vsx
+    permissions:
+      contents: read
+      id-token: write # lets ovsx exchange a GitHub OIDC token for a short-lived Open VSX token
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Download .vsix from the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "*.vsix" --dir dist-vsix
+          ls -l dist-vsix
+
+      - name: Publish to Open VSX
+        run: npx --yes ovsx@1.4.0 publish dist-vsix/*.vsix --trusted-publishing --skip-duplicate
