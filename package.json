@@ -2,7 +2,7 @@
   "name": "office-viewer-antigravity",
   "displayName": "Office Viewer for Antigravity — DOCX, XLSX, PDF, ZIP, DLL",
   "description": "%ext.description%",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "publisher": "ardilkarasungur",
   "license": "MIT",
   "repository": {
@@ -238,6 +238,12 @@
         "category": "Office Viewer"
       },
       {
+        "command": "officeViewer.revealPath",
+        "title": "%cmd.revealPath%",
+        "category": "Office Viewer",
+        "icon": "$(folder-opened)"
+      },
+      {
         "command": "officeViewer.copyClaudeQuestion",
         "title": "%cmd.copyClaudeQuestion%",
         "category": "Office Viewer",
@@ -304,6 +310,11 @@
     ],
     "menus": {
       "webview/context": [
+        {
+          "command": "officeViewer.revealPath",
+          "when": "webviewId =~ /^officeViewer./ && officeViewerPath",
+          "group": "z_file@0"
+        },
         {
           "command": "officeViewer.revealInExplorer",
           "when": "webviewId =~ /^officeViewer\\./",
@@ -409,6 +420,13 @@
           "command": "officeViewer.openInViewer",
           "when": "resourceScheme == file && !activeCustomEditorId && config.officeViewer.openAllFiles",
           "group": "navigation@90"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "officeViewer.revealPath",
+          "when": "editorHasSelection && resourceScheme == file",
+          "group": "z_officeViewer@1"
         }
       ]
     },
@@ -906,6 +924,11 @@
         "command": "officeViewer.copyClaudeQuestion",
         "key": "ctrl+alt+shift+c",
         "mac": "cmd+alt+shift+c"
+      },
+      {
+        "command": "officeViewer.revealPath",
+        "key": "ctrl+alt+shift+r",
+        "mac": "cmd+alt+shift+r"
       }
     ]
   },

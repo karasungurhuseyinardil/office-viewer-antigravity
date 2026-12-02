@@ -12,6 +12,7 @@ import { registerOpenAll } from './openAll';
 import { decompile, registerDecompiledProvider } from './decompile';
 import { addExplorerMenu, removeExplorerMenu } from './explorerMenu';
 import { t } from './lang';
+import { revealPath } from './revealPath';
 import { copyClaudeQuestion, registerClaudeQuestionWatcher } from './claudeQuestion';
 import type { Key } from '../shared/i18n';
 
@@ -58,6 +59,7 @@ export function activate(context: vscode.ExtensionContext) {
       await vscode.env.clipboard.writeText(uri.fsPath);
       vscode.window.setStatusBarMessage(t('pathCopied'), 2000);
     }),
+    vscode.commands.registerCommand('officeViewer.revealPath', safe('cmdRevealPath', revealPath)),
     vscode.commands.registerCommand('officeViewer.copyClaudeQuestion', safe('cmdCopyClaudeQuestion', copyClaudeQuestion)),
     registerCompareProvider(),
     registerDecompiledProvider(),

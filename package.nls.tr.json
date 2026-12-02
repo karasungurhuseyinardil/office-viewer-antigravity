@@ -42,5 +42,6 @@
   "cmd.removeExplorerMenu": "Windows Dosya Gezgini Menüsünden \"… ile Aç\"ı Kaldır",
   "config.sevenZipPath": "`7z.exe` (7-Zip) yolu. Şifreli RAR / 7z arşivleri için kullanılır. Boş: otomatik bulunur.",
   "cmd.copyClaudeQuestion": "Claude Sorusunu Kopyala",
-  "config.claudeQuestionPopup": "Claude Code soru sorduğunda **Kopyala** butonlu bildirim göster (soru penceresindeki metin seçilemiyor)."
+  "config.claudeQuestionPopup": "Claude Code soru sorduğunda **Kopyala** butonlu bildirim göster (soru penceresindeki metin seçilemiyor).",
+  "cmd.revealPath": "Yolu Dosya Gezgini’nde Göster"
 }

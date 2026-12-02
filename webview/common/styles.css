@@ -246,7 +246,31 @@ select {
 }
 
 /* "Notlarda ara" result highlight (CSS Custom Highlight API). */
-::highlight(ov-find) { background-color: #ffd54f; color: #000; }
+::highlight(ov-find) { background-color: #ff9800; color: #000; }
+::highlight(ov-find-all) { background-color: #ffd54f99; }
+
+/* In-page find bar (Ctrl+F). */
+.find-bar {
+  position: fixed; top: 42px; right: 16px; z-index: 40;
+  display: flex; align-items: center; gap: 4px; padding: 4px 6px;
+  background: var(--vscode-editorWidget-background, var(--vscode-editor-background, #252526));
+  color: var(--vscode-editorWidget-foreground, var(--vscode-foreground));
+  border: 1px solid var(--vscode-editorWidget-border, var(--vscode-panel-border, #454545));
+  border-radius: 4px; box-shadow: 0 2px 8px var(--vscode-widget-shadow, #0005);
+  max-width: calc(100vw - 32px); user-select: none; -webkit-user-select: none;
+}
+.find-bar[hidden] { display: none; }
+.find-bar input {
+  width: 200px; min-width: 80px; flex: 1 1 auto; padding: 3px 6px;
+  color: var(--vscode-input-foreground); background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent); border-radius: 2px; outline: none;
+}
+.find-bar input:focus { border-color: var(--vscode-focusBorder); }
+.find-count { min-width: 64px; font-size: 12px; opacity: .85; white-space: nowrap; }
+.find-count.none { color: var(--vscode-errorForeground, #f48771); opacity: 1; }
+.find-bar .find-btn { min-width: 24px; padding: 2px 6px; background: transparent; color: inherit; border: 0; border-radius: 3px; cursor: pointer; }
+.find-bar .find-btn:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground, #5a5d5e50); }
+.find-bar .find-btn:disabled { opacity: .4; cursor: default; }
 .settings-menu {
   max-height: 75vh;
   overflow: auto;

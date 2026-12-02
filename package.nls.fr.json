@@ -42,5 +42,6 @@
   "cmd.removeExplorerMenu": "Retirer « Ouvrir avec … » du menu de l'Explorateur Windows",
   "config.sevenZipPath": "Chemin de `7z.exe` (7-Zip). Utilisé pour les archives RAR / 7z chiffrées. Vide : détection automatique.",
   "cmd.copyClaudeQuestion": "Copier la question de Claude",
-  "config.claudeQuestionPopup": "Afficher une notification avec un bouton **Copier** quand Claude Code pose une question (le texte de sa boîte de dialogue ne peut pas être sélectionné)."
+  "config.claudeQuestionPopup": "Afficher une notification avec un bouton **Copier** quand Claude Code pose une question (le texte de sa boîte de dialogue ne peut pas être sélectionné).",
+  "cmd.revealPath": "Afficher le chemin dans l’Explorateur de fichiers"
 }

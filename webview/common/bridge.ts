@@ -529,14 +529,37 @@ function normChar(ch: string): string {
 }
 
 const FIND_HIGHLIGHT = 'ov-find';
+const FIND_ALL_HIGHLIGHT = 'ov-find-all';
+
+/** Normalized search form of a string ("Kısa Özet" → "kisa ozet"). */
+const normText = (s: string) => Array.from(s, normChar).join('');
+
+const highlightApi = () => ({
+  map: (CSS as unknown as { highlights?: Map<string, unknown> }).highlights,
+  Ctor: (window as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight,
+});
+
+function setHighlight(name: string, ranges: Range[]) {
+  const { map, Ctor } = highlightApi();
+  if (!map || !Ctor) return;
+  if (ranges.length) map.set(name, new Ctor(...ranges));
+  else map.delete(name);
+}
+
+/** Scrolls so a range is in view, centered vertically. */
+function revealRange(range: Range) {
+  const node = range.startContainer;
+  const host = node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement;
+  host?.scrollIntoView({ block: 'center', inline: 'nearest' });
+}
 
 /**
- * Finds `text` in the page ("ozet" also matches "Özet"), selects it, scrolls to it
- * and briefly highlights it. Returns false when not found.
+ * Every match of `text` in the page, Turkish-aware and accent-free
+ * ("ozet" also matches "Özet", "kısa" matches "KISA").
  */
-export function findText(text: string): boolean {
-  const query = Array.from(text.trim()).map(normChar).join('');
-  if (!query) return false;
+export function findRanges(text: string, max = 5000): Range[] {
+  const query = normText(text.trim());
+  if (!query) return [];
   const root = $('#content');
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
@@ -545,36 +568,185 @@ export function findText(text: string): boolean {
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
     const t = n as Text;
     if (!t.data) continue;
+    // Skip text in hidden elements (closed menus, templates).
+    const parent = t.parentElement;
+    if (parent && parent.closest('[hidden], script, style')) continue;
     nodes.push(t);
     starts.push(hay.length);
     // One normalized char per UTF-16 unit keeps offsets aligned with the node text.
     hay += Array.from(t.data, (c) => normChar(c).padEnd(c.length, ' ')).join('');
   }
-  const at = hay.indexOf(query);
-  if (at === -1) return false;
 
   // Map positions in the joined text back to (node, offset).
   const locate = (pos: number): [Text, number] => {
-    let i = starts.length - 1;
-    while (i > 0 && starts[i] > pos) i--;
-    return [nodes[i], Math.min(pos - starts[i], nodes[i].length)];
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= pos) lo = mid;
+      else hi = mid - 1;
+    }
+    return [nodes[lo], Math.min(pos - starts[lo], nodes[lo].length)];
   };
-  const range = document.createRange();
-  range.setStart(...locate(at));
-  range.setEnd(...locate(at + query.length));
+  const out: Range[] = [];
+  for (let at = hay.indexOf(query); at !== -1 && out.length < max; at = hay.indexOf(query, at + query.length)) {
+    const range = document.createRange();
+    range.setStart(...locate(at));
+    range.setEnd(...locate(at + query.length));
+    out.push(range);
+  }
+  return out;
+}
 
+/**
+ * Finds `text` in the page ("ozet" also matches "Özet"), selects it, scrolls to it
+ * and briefly highlights it. Returns false when not found.
+ */
+export function findText(text: string): boolean {
+  const range = findRanges(text, 1)[0];
+  if (!range) return false;
   const sel = getSelection();
   sel?.removeAllRanges();
   sel?.addRange(range);
-  (range.startContainer.parentElement ?? root).scrollIntoView({ block: 'center' });
-
-  const highlights = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
-  const HighlightCtor = (window as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
-  if (highlights && HighlightCtor) {
-    highlights.set(FIND_HIGHLIGHT, new HighlightCtor(range));
-    setTimeout(() => highlights.delete(FIND_HIGHLIGHT), 4000);
-  }
+  revealRange(range);
+  setHighlight(FIND_HIGHLIGHT, [range]);
+  setTimeout(() => setHighlight(FIND_HIGHLIGHT, []), 4000);
   return true;
+}
+
+/**
+ * In-page find bar (Ctrl+F / F3). The editor's built-in webview find widget
+ * misses matches in some hosts and is not Turkish-aware, so we search ourselves.
+ */
+function createFindBar(handlers: FormatHandlers) {
+  const bar = el('div', { className: 'find-bar' });
+  bar.hidden = true;
+  bar.setAttribute('role', 'search');
+  const input = el('input', { type: 'text', placeholder: t('findPlaceholder') });
+  input.setAttribute('aria-label', t('findPlaceholder'));
+  const count = el('span', { className: 'find-count' });
+  count.setAttribute('aria-live', 'polite');
+  const prev = el('button', { className: 'find-btn', textContent: '↑', title: t('findPrev') });
+  const next = el('button', { className: 'find-btn', textContent: '↓', title: t('findNext') });
+  const close = el('button', { className: 'find-btn', textContent: '✕', title: t('findClose') });
+  bar.append(input, count, prev, next, close);
+  document.body.append(bar);
+
+  let ranges: Range[] = [];
+  let index = -1;
+  let searched = '';
+  let dirty = false;
+  new MutationObserver((records) => {
+    if (records.some((r) => !bar.contains(r.target))) dirty = true;
+  }).observe($('#content'), { subtree: true, childList: true, characterData: true });
+
+  const paint = () => {
+    setHighlight(FIND_ALL_HIGHLIGHT, ranges);
+    setHighlight(FIND_HIGHLIGHT, index >= 0 ? [ranges[index]] : []);
+    const q = input.value.trim();
+    count.textContent = !q ? '' : ranges.length ? `${index + 1}/${ranges.length}` : t('findNoResults');
+    count.classList.toggle('none', !!q && !ranges.length);
+    prev.disabled = next.disabled = !ranges.length;
+  };
+
+  /** Long code files render in chunks: jump to the first line holding the text so it gets rendered. */
+  const revealInFullText = (q: string): boolean => {
+    const full = handlers.copyText?.();
+    if (!full || !handlers.gotoLine) return false;
+    const at = normText(full).indexOf(normText(q));
+    if (at < 0) return false;
+    handlers.gotoLine(full.slice(0, at).split('\n').length);
+    return true;
+  };
+
+  const search = (keepPosition: boolean) => {
+    const q = input.value;
+    const anchor = keepPosition && index >= 0 ? ranges[index] : undefined;
+    ranges = findRanges(q);
+    if (!ranges.length && q.trim() && revealInFullText(q)) ranges = findRanges(q);
+    searched = q;
+    dirty = false;
+    index = -1;
+    if (ranges.length) {
+      // Stay at (or after) the previous match when the list is rebuilt.
+      index = anchor ? Math.max(0, ranges.findIndex((r) => r.compareBoundaryPoints(Range.START_TO_START, anchor) >= 0)) : 0;
+      revealRange(ranges[index]);
+    }
+    paint();
+  };
+
+  const step = (dir: 1 | -1) => {
+    if (input.value !== searched || dirty) search(true);
+    if (!ranges.length) return;
+    index = (index + dir + ranges.length) % ranges.length;
+    revealRange(ranges[index]);
+    paint();
+  };
+
+  const open = () => {
+    const picked = getSelection()?.toString().trim();
+    if (picked && !picked.includes('\n') && picked.length < 200) input.value = picked;
+    bar.hidden = false;
+    input.focus();
+    input.select();
+    if (input.value) search(false);
+  };
+
+  const hide = () => {
+    bar.hidden = true;
+    // Leave the current match selected so the page keeps its place.
+    if (index >= 0) {
+      const sel = getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(ranges[index]);
+    }
+    ranges = [];
+    index = -1;
+    setHighlight(FIND_ALL_HIGHLIGHT, []);
+    setHighlight(FIND_HIGHLIGHT, []);
+  };
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => search(false), 120);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      clearTimeout(timer);
+      step(e.shiftKey ? -1 : 1);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      hide();
+    }
+  });
+  prev.addEventListener('click', () => step(-1));
+  next.addEventListener('click', () => step(1));
+  close.addEventListener('click', hide);
+
+  // Capture phase on window: runs before the editor's own keybinding listener.
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      const key = e.key.toLowerCase();
+      const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
+      if (mod && !e.shiftKey && key === 'f') {
+        e.preventDefault();
+        e.stopPropagation();
+        open();
+      } else if (e.key === 'F3' || (mod && key === 'g')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (bar.hidden) open();
+        else step(e.shiftKey ? -1 : 1);
+      } else if (e.key === 'Escape' && !bar.hidden && document.activeElement !== input) {
+        hide();
+      }
+    },
+    true,
+  );
 }
 
 let statusBar: HTMLElement | undefined;
@@ -608,8 +780,51 @@ export function showToast(text: string) {
  * Builds the toolbar and wires host messages to the format handlers.
  * `extra` is a slot for format-specific controls (formatting buttons, zoom, ...).
  */
+/** Looks like a file or folder path: has a separator or a file extension, one line. */
+function looksLikePath(s: string): boolean {
+  if (!s || s.length > 500 || /[\r\n]/.test(s)) return false;
+  if (/^https?:\/\//i.test(s)) return false;
+  return /[\\/]/.test(s) || /^[^\s]+\.[A-Za-z0-9]{1,6}$/.test(s);
+}
+
+/** Whitespace-delimited word under the mouse, without surrounding quotes or brackets. */
+function tokenAt(x: number, y: number): string {
+  const doc = document as Document & { caretRangeFromPoint?(x: number, y: number): Range | null };
+  const range = doc.caretRangeFromPoint?.(x, y);
+  const node = range?.startContainer;
+  if (!range || !node || node.nodeType !== Node.TEXT_NODE) return '';
+  const text = (node as Text).data;
+  let start = range.startOffset;
+  let end = range.startOffset;
+  while (start > 0 && !/\s/.test(text[start - 1])) start--;
+  while (end < text.length && !/\s/.test(text[end])) end++;
+  return text.slice(start, end).replace(/^[`'"“”‘’<(\[]+|[`'"“”‘’>)\],;.:]+$/g, '');
+}
+
+/**
+ * Right-click on a path written in the document (selected, or the word under the
+ * mouse) offers "Reveal Path in File Explorer": the path goes to the command
+ * through data-vscode-context, which the editor reads when it builds the menu.
+ */
+function trackPathContext() {
+  window.addEventListener(
+    'contextmenu',
+    (e) => {
+      const target = e.target as Node | null;
+      const inContent = !!target && $('#content').contains(target);
+      const selected = getSelection()?.toString().trim() ?? '';
+      const text = !inContent ? '' : looksLikePath(selected) ? selected : tokenAt(e.clientX, e.clientY);
+      if (inContent && looksLikePath(text)) document.body.dataset.vscodeContext = JSON.stringify({ officeViewerPath: text });
+      else delete document.body.dataset.vscodeContext;
+    },
+    true, // capture: before the editor reads the context for its menu
+  );
+}
+
 export function startViewer(handlers: FormatHandlers, extra?: HTMLElement) {
   let editing = false;
+  createFindBar(handlers);
+  trackPathContext();
   const toolbar = $('#toolbar');
   const title = el('nav', { className: 'title crumbs' });
   title.setAttribute('aria-label', t('breadcrumbLabel'));

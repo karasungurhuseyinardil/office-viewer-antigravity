@@ -145,8 +145,8 @@ export class OfficeEditorProvider implements vscode.CustomEditorProvider<OfficeD
       options.viewType,
       provider,
       {
-        // enableFindWidget: Ctrl+F search inside the document.
-        webviewOptions: { retainContextWhenHidden: true, enableFindWidget: true },
+        // Ctrl+F is handled by our own find bar in the webview (see createFindBar).
+        webviewOptions: { retainContextWhenHidden: true, enableFindWidget: false },
         supportsMultipleEditorsPerDocument: false,
       },
     );
