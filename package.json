@@ -2,7 +2,7 @@
   "name": "office-viewer-antigravity",
   "displayName": "Office Viewer for Antigravity — DOCX, XLSX, PDF, ZIP, DLL",
   "description": "%ext.description%",
-  "version": "0.7.5",
+  "version": "0.7.6",
   "publisher": "ardilkarasungur",
   "license": "MIT",
   "repository": {
@@ -312,7 +312,7 @@
       "webview/context": [
         {
           "command": "officeViewer.revealPath",
-          "when": "webviewId =~ /^officeViewer./ && officeViewerPath",
+          "when": "webviewId =~ /^officeViewer\\./ && officeViewerPath",
           "group": "z_file@0"
         },
         {
@@ -324,6 +324,11 @@
           "command": "officeViewer.copyPath",
           "when": "webviewId =~ /^officeViewer\\./",
           "group": "z_file@2"
+        },
+        {
+          "command": "officeViewer.revealPath",
+          "when": "webviewId =~ /^claudeVSCode(Panel|Sidebar|SidebarSecondary)$/",
+          "group": "z_officeViewer@1"
         }
       ],
       "commandPalette": [

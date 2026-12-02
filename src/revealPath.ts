@@ -79,12 +79,29 @@ export async function resolvePathText(raw: string): Promise<vscode.Uri | undefin
  * selection (editor right-click), or the clipboard (palette / shortcut).
  */
 async function pathTextFrom(arg: unknown): Promise<string> {
-  const fromViewer = (arg as { officeViewerPath?: unknown } | undefined)?.officeViewerPath;
+  const ctx = arg as { officeViewerPath?: unknown; webview?: unknown } | undefined;
+  const fromViewer = ctx?.officeViewerPath;
   if (typeof fromViewer === 'string' && fromViewer.trim()) return fromViewer;
   if (typeof arg === 'string' && arg.trim()) return arg;
   const editor = vscode.window.activeTextEditor;
   if (arg instanceof vscode.Uri && editor && !editor.selection.isEmpty) return editor.document.getText(editor.selection);
+  // Right-click in another extension's webview (e.g. the Claude Code chat): its
+  // selection is not passed to us, so copy it with the editor's Copy command first.
+  if (typeof ctx?.webview === 'string') return copyWebviewSelection();
   return vscode.env.clipboard.readText();
+}
+
+/** Copies the focused webview's selection and returns it (or the clipboard as it was). */
+async function copyWebviewSelection(): Promise<string> {
+  const before = await vscode.env.clipboard.readText();
+  await vscode.commands.executeCommand('editor.action.clipboardCopyAction');
+  // The copy runs inside the webview and lands on the clipboard a moment later.
+  for (let i = 0; i < 10; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    const now = await vscode.env.clipboard.readText();
+    if (now !== before) return now;
+  }
+  return before;
 }
 
 export async function revealPath(arg?: unknown): Promise<void> {

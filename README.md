@@ -51,7 +51,7 @@ Command and setting names in Antigravity's own menus follow the editor display l
 ## Features
 - **Breadcrumb** in the toolbar: click a part to show it in File Explorer; right-click for **Reveal in File Explorer** / **Copy Path**.
 - **Search**: Ctrl+F in every format (PDF too, via a text layer). Own find bar: highlights every match, Enter / Shift+Enter or F3 to step, Turkish-aware and accent-free ("kisa ozet" finds "Kısa Özet").
-- **Reveal Path in File Explorer**: right-click a file or folder path written in a document (or select it first, e.g. one with spaces) → **Reveal Path in File Explorer**. Also on selected text in the editor, and **Ctrl+Alt+Shift+R** reveals a path from the clipboard (e.g. copied from the Claude Code chat). Relative paths resolve against the workspace.
+- **Reveal Path in File Explorer**: right-click a file or folder path written in a document (or select it first, e.g. one with spaces) → **Reveal Path in File Explorer**. Also on selected text in the editor and in the Claude Code chat (select the path, right-click → **Reveal Path in File Explorer**). **Ctrl+Alt+Shift+R** reveals a path from the clipboard. Relative paths resolve against the workspace.
 - **New Meeting Note**: right-click a folder in the Explorer → creates today's note (e.g. `22.10.2026.docx`) from a template and opens it in edit mode.
 - **Tools ▾** (top-right):
   - *Export*: docx → PDF / Markdown / HTML / TXT; xlsx → CSV / PDF / HTML; xls → XLSX; csv → XLSX / PDF / HTML; pptx → Markdown / TXT.
