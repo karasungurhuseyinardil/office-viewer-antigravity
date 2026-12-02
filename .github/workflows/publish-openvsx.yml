@@ -37,4 +37,15 @@ jobs:
           ls -l dist-vsix
 
       - name: Publish to Open VSX
-        run: npx --yes ovsx@1.4.0 publish dist-vsix/*.vsix --trusted-publishing --skip-duplicate
+        run: |
+          set +e
+          npx --yes ovsx@1.4.0 publish dist-vsix/*.vsix --trusted-publishing --skip-duplicate 2>&1 | tee publish.log
+          status=${PIPESTATUS[0]}
+          set -e
+          # --skip-duplicate misses a version that was just uploaded and is still being
+          # scanned ("already published, but currently isn't active"): that is not a failure.
+          if [ "$status" -ne 0 ] && grep -q "is already published" publish.log; then
+            echo "::notice::This version is already on Open VSX; nothing to publish."
+            exit 0
+          fi
+          exit "$status"
