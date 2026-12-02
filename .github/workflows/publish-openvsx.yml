@@ -24,9 +24,9 @@ jobs:
       contents: read
       id-token: write # lets ovsx exchange a GitHub OIDC token for a short-lived Open VSX token
     steps:
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 22 # ovsx 1.4.0 requires Node >= 22
 
       - name: Download .vsix from the release
         env:
