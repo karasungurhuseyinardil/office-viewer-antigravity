@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import * as path from 'node:path';
 import { applySettingsFromWebview, readSettings } from '../settings';
 import { currentLang, t } from '../lang';
 import { lineOnOpen, textEditorAllowed } from '../textAllow';
@@ -206,7 +207,7 @@ export class OfficeEditorProvider implements vscode.CustomEditorProvider<OfficeD
           await vscode.commands.executeCommand('workbench.action.files.save');
           break;
         case 'openExternal':
-          openInDefaultApp(doc.uri);
+          void openInDefaultApp(doc.uri);
           break;
         case 'saveSettings':
           try {
@@ -457,21 +458,65 @@ async function saveBytes(near: vscode.Uri, name: string, base64: string) {
   }
 }
 
-/** Opens a local file in the OS default app (Word, Excel, Acrobat, ...). */
-export function openInDefaultApp(uri: vscode.Uri) {
+/** Reads one registry value with reg.exe; undefined when the key or value is missing. */
+function regValue(key: string, value?: string): Promise<string | undefined> {
+  const args = ['query', key, ...(value ? ['/v', value] : ['/ve'])];
+  return new Promise((resolve) => {
+    execFile('reg.exe', args, { windowsHide: true, timeout: 3000 }, (err, stdout) => {
+      if (err) return resolve(undefined);
+      // Line looks like: "    ProgId    REG_SZ    Applications\ssms.exe"
+      const m = /REG_\w+\s+(.*\S)\s*$/m.exec(stdout);
+      resolve(m?.[1]);
+    });
+  });
+}
+
+/**
+ * True when Windows has a default app for this extension. Without one,
+ * `explorer.exe <file>` silently does nothing (e.g. .sql with several
+ * candidate apps but none picked as default).
+ */
+async function hasDefaultApp(ext: string): Promise<boolean> {
+  if (!ext) return false;
+  const fileExts = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\${ext}`;
+  // Windows 11 keeps the choice in UserChoiceLatest on newer builds, UserChoice before.
+  for (const sub of ['UserChoiceLatest', 'UserChoice']) {
+    if (await regValue(`${fileExts}\\${sub}`, 'ProgId')) return true;
+  }
+  // Machine-wide default (e.g. .txt → txtfile) that has an open command.
+  const progId = await regValue(`HKCR\\${ext}`);
+  return !!progId && (await regKeyExists(`HKCR\\${progId}\\shell\\open\\command`));
+}
+
+function regKeyExists(key: string): Promise<boolean> {
+  return new Promise((resolve) => execFile('reg.exe', ['query', key], { windowsHide: true, timeout: 3000 }, (err) => resolve(!err)));
+}
+
+function launch(cmd: string, args: string[]) {
+  // Arguments are passed directly (no shell), so file names cannot inject commands.
+  const child = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: false });
+  child.on('error', (e) => vscode.window.showErrorMessage(t('openFailedApp', e.message)));
+  child.unref();
+}
+
+/**
+ * Opens a local file in the OS default app (Word, Excel, Acrobat, ...).
+ * On Windows, a type with no default app gets the "How do you want to open
+ * this file?" dialog instead of nothing happening.
+ */
+export async function openInDefaultApp(uri: vscode.Uri) {
   if (uri.scheme !== 'file') {
     vscode.env.openExternal(uri);
     return;
   }
   const file = uri.fsPath;
-  // Arguments are passed directly (no shell), so file names cannot inject commands.
-  const [cmd, args] =
-    process.platform === 'win32' ? ['explorer.exe', [file]] :
-    process.platform === 'darwin' ? ['open', [file]] :
-    ['xdg-open', [file]];
-  const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
-  child.on('error', (e) => vscode.window.showErrorMessage(t('openFailedApp', e.message)));
-  child.unref();
+  if (process.platform === 'win32') {
+    const ext = path.extname(file).toLowerCase();
+    if (await hasDefaultApp(ext)) launch('explorer.exe', [file]);
+    else launch('rundll32.exe', ['shell32.dll,OpenAs_RunDLL', file]);
+    return;
+  }
+  launch(process.platform === 'darwin' ? 'open' : 'xdg-open', [file]);
 }
 
 function makeNonce(): string {
