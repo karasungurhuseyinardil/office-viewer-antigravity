@@ -2,7 +2,7 @@
   "name": "office-viewer-antigravity",
   "displayName": "Office Viewer for Antigravity — DOCX, XLSX, PDF, ZIP, DLL",
   "description": "%ext.description%",
-  "version": "0.7.7",
+  "version": "0.7.8",
   "publisher": "ardilkarasungur",
   "license": "MIT",
   "repository": {

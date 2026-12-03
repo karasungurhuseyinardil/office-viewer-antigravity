@@ -14,6 +14,7 @@ import { addExplorerMenu, removeExplorerMenu } from './explorerMenu';
 import { t } from './lang';
 import { revealPath } from './revealPath';
 import { copyClaudeQuestion, registerClaudeQuestionWatcher } from './claudeQuestion';
+import { initOpenWith } from './openWith';
 import type { Key } from '../shared/i18n';
 
 /** File for commands run from the palette: the open viewer, else the active text editor. */
@@ -44,6 +45,7 @@ function targetUri(arg: unknown): vscode.Uri | undefined {
 }
 
 export function activate(context: vscode.ExtensionContext) {
+  initOpenWith(context);
   registerAutoSaveSync(context);
   registerOpenAll(context);
   registerClaudeQuestionWatcher(context);
