@@ -104,7 +104,7 @@ async function renderPage(holder: HTMLElement, token: number) {
 
 startViewer(
   {
-    async render(bytes) {
+    async render(bytes, init) {
       await workerReady;
       await pdf?.destroy();
       pdf = await pdfjs.getDocument({
@@ -114,10 +114,12 @@ startViewer(
         cMapPacked: true,
         standardFontDataUrl: assetUrl('standard_fonts/'),
       }).promise;
-      // Start at 125%, or smaller when the panel is narrower than the page.
-      const first = await pdf.getPage(1);
-      const fit = ($('#content').clientWidth - 48) / first.getViewport({ scale: 1 }).width;
-      scale = Math.max(0.25, Math.min(1.25, fit));
+      if (!init.reload) {
+        // Start at 125%, or smaller when the panel is narrower than the page.
+        const first = await pdf.getPage(1);
+        const fit = ($('#content').clientWidth - 48) / first.getViewport({ scale: 1 }).width;
+        scale = Math.max(0.25, Math.min(1.25, fit));
+      }
       await renderAll();
     },
   },

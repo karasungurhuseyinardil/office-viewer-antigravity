@@ -26,11 +26,13 @@ mark { background: #fff59d; }
 a { color: #0563c1; }
 `;
 
+/** Full page around `bodyHtml`. Its content comes from documents, so the policy lets no script run. */
 export function standaloneHtml(title: string, bodyHtml: string, extraCss = ''): string {
   return `<!DOCTYPE html>
 <html lang="${currentLang()}">
 <head>
 <meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: https: file:; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <style>${PAGE_CSS}${extraCss}</style>

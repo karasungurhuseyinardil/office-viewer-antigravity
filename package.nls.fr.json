@@ -26,7 +26,7 @@
   "config.fullWidth": "Afficher la page Word sur toute la largeur du panneau (sans marges).",
   "config.fontScale": "Facteur de taille du texte pour Word et les tableurs (1 = 100 %).",
   "config.openInEditMode": "Ouvrir les fichiers Word, Excel et CSV directement en mode modification.",
-  "config.createBackup": "Conserver l'original en <nom>.docx.bak au premier enregistrement d'un fichier Word.",
+  "config.createBackup": "Conserver l'original en <nom>.bak au premier enregistrement d'un fichier Word ou Excel.",
   "config.meetingNoteFileName": "Nom de fichier d'une nouvelle note de réunion. `DD`, `MM`, `YYYY` sont remplacés par la date du jour. Exemple : `DD.MM.YYYY` → `22.10.2026.docx`.",
   "config.meetingNoteTemplate": "Modèle .docx facultatif (chemin complet ou relatif à l'espace de travail). Vide : le modèle intégré.",
   "config.autoSaveDeprecated": "Remplacé par officeViewer.useEditorAutoSave et officeViewer.autoSaveTriggers.",
@@ -42,6 +42,8 @@
   "cmd.removeExplorerMenu": "Retirer « Ouvrir avec … » du menu de l'Explorateur Windows",
   "config.sevenZipPath": "Chemin de `7z.exe` (7-Zip). Utilisé pour les archives RAR / 7z chiffrées. Vide : détection automatique.",
   "cmd.copyClaudeQuestion": "Copier la question de Claude",
+  "cmd.copyForWhatsApp": "Copier pour WhatsApp",
+  "config.whatsappAutoConvert": "Windows : le texte copié depuis le chat Claude Code prend la mise en forme de WhatsApp (le gras reste gras, sans `**`) quand vous passez à WhatsApp ou WhatsApp Web. Ailleurs, il est collé tel quel. Le code et le texte venant d’ailleurs ne changent pas. Tant que l’option est active, un petit processus en arrière-plan regarde quelle fenêtre est au premier plan.",
   "config.claudeQuestionPopup": "Afficher une notification avec un bouton **Copier** quand Claude Code pose une question (le texte de sa boîte de dialogue ne peut pas être sélectionné).",
   "cmd.revealPath": "Afficher le chemin dans l’Explorateur de fichiers"
 }

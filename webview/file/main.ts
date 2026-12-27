@@ -181,7 +181,10 @@ function renderMoreLines() {
 }
 
 let codeText = '';
-function renderCode(text: string) {
+let wrapLines = false;
+/** Markdown / SVG: the source is shown instead of the preview. */
+let showingSource = false;
+function renderCode(text: string, minLines = 0) {
   codeText = text;
   const { html, language } = highlightCode(text, fileName);
   pendingLines = splitHighlighted(html);
@@ -189,9 +192,14 @@ function renderCode(text: string) {
   const total = pendingLines.length;
   lineContainer = el('div', { className: 'code-view hljs' });
   lineContainer.style.setProperty('--gutter', `${String(total).length + 1}ch`);
-  renderMoreLines();
-  const wrap = el('input', { type: 'checkbox' });
-  wrap.addEventListener('change', () => lineContainer?.classList.toggle('wrap', wrap.checked));
+  do renderMoreLines();
+  while (renderedLines.length < minLines && pendingLines.length); // reload: as many lines as before, so the place is kept
+  const wrap = el('input', { type: 'checkbox', checked: wrapLines });
+  lineContainer.classList.toggle('wrap', wrapLines);
+  wrap.addEventListener('change', () => {
+    wrapLines = wrap.checked;
+    lineContainer?.classList.toggle('wrap', wrapLines);
+  });
   const wrapControl = el('label', { className: 'inline-check', title: t('wrapLinesTitle') }, [wrap, t('wrapLines')]);
   $('#content').replaceChildren(lineContainer);
   return { total, language, wrapControl };
@@ -541,6 +549,8 @@ startViewer(
     async render(bytes, init) {
       blobUrls.forEach((u) => URL.revokeObjectURL(u));
       blobUrls = [];
+      const linesBefore = init.reload && lineContainer ? renderedLines.length : 0;
+      if (!init.reload) showingSource = false;
       lineContainer = undefined;
       fileName = init.fileName;
       ext = fileName.includes('.') ? fileName.split('.').pop()!.toLowerCase() : '';
@@ -610,8 +620,9 @@ startViewer(
               })()
             : el('div', { className: 'img-stage' }, [el('img', { className: 'img-view fit', src: blobUrl(bytes, 'image/svg+xml'), alt: fileName })]);
         const seg = toggle([t('showPreview'), t('showSource')], (source) => {
+          showingSource = source;
           if (source) {
-            const code = renderCode(decoded.text);
+            const code = renderCode(decoded.text, linesBefore);
             setExtra(seg.group, code.wrapControl);
             info(code.total, code.language);
           } else {
@@ -620,13 +631,13 @@ startViewer(
             setExtra(seg.group);
             setStatus(`${kind === 'markdown' ? 'Markdown' : 'SVG'} · ${fmtSize(bytes.length)}`);
           }
-        });
+        }, showingSource);
         seg.start();
         return;
       }
 
       kind = 'text';
-      const { total, language, wrapControl } = renderCode(decoded.text);
+      const { total, language, wrapControl } = renderCode(decoded.text, linesBefore);
       setExtra(wrapControl);
       info(total, language);
     },

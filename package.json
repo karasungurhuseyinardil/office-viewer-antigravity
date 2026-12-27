@@ -2,7 +2,7 @@
   "name": "office-viewer-antigravity",
   "displayName": "Office Viewer for Antigravity — DOCX, XLSX, PDF, ZIP, DLL",
   "description": "%ext.description%",
-  "version": "0.7.8",
+  "version": "0.7.9",
   "publisher": "ardilkarasungur",
   "license": "MIT",
   "repository": {
@@ -193,6 +193,7 @@
         },
         "officeViewer.export.browserPath": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "order": 40,
           "markdownDescription": "%config.browserPath%"
@@ -208,12 +209,14 @@
         },
         "officeViewer.decompiler.path": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "order": 42,
           "markdownDescription": "%config.decompilerPath%"
         },
         "officeViewer.sevenZip.path": {
           "type": "string",
+          "scope": "machine",
           "default": "",
           "order": 43,
           "markdownDescription": "%config.sevenZipPath%"
@@ -223,6 +226,12 @@
           "default": true,
           "order": 50,
           "markdownDescription": "%config.claudeQuestionPopup%"
+        },
+        "officeViewer.whatsappAutoConvert": {
+          "type": "boolean",
+          "default": false,
+          "order": 51,
+          "markdownDescription": "%config.whatsappAutoConvert%"
         }
       }
     },
@@ -246,6 +255,12 @@
       {
         "command": "officeViewer.copyClaudeQuestion",
         "title": "%cmd.copyClaudeQuestion%",
+        "category": "Office Viewer",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "officeViewer.copyForWhatsApp",
+        "title": "%cmd.copyForWhatsApp%",
         "category": "Office Viewer",
         "icon": "$(copy)"
       },
@@ -329,6 +344,11 @@
           "command": "officeViewer.revealPath",
           "when": "webviewId =~ /^claudeVSCode(Panel|Sidebar|SidebarSecondary)$/",
           "group": "z_officeViewer@1"
+        },
+        {
+          "command": "officeViewer.copyForWhatsApp",
+          "when": "webviewId =~ /^claudeVSCode(Panel|Sidebar|SidebarSecondary)$/",
+          "group": "z_officeViewer@0"
         }
       ],
       "commandPalette": [
@@ -931,6 +951,11 @@
         "mac": "cmd+alt+shift+c"
       },
       {
+        "command": "officeViewer.copyForWhatsApp",
+        "key": "ctrl+alt+shift+w",
+        "mac": "cmd+alt+shift+w"
+      },
+      {
         "command": "officeViewer.revealPath",
         "key": "ctrl+alt+shift+r",
         "mac": "cmd+alt+shift+r"
@@ -941,13 +966,14 @@
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
+    "test": "node test/run.mjs",
     "package": "npm run typecheck && npm run build -- --production && vsce package --no-dependencies"
   },
   "dependencies": {
     "highlight.js": "11.12.0",
     "html-to-docx": "1.8.0",
     "jszip": "3.10.1",
-    "mammoth": "1.12.0",
+    "mammoth": "1.13.1",
     "marked": "18.0.14",
     "pdfjs-dist": "4.10.38",
     "seek-bzip": "2.0.0",
@@ -961,6 +987,7 @@
     "@types/turndown": "5.0.6",
     "@types/vscode": "1.90.0",
     "@vscode/vsce": "3.9.2",
+    "@xmldom/xmldom": "0.9.12",
     "esbuild": "0.25.12",
     "typescript": "5.9.3"
   }

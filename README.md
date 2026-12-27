@@ -48,6 +48,11 @@ English (default), Español, Français, Türkçe — ⚙ menu → Language, or t
 Open viewers reload in the new language (files with unsaved edits switch when reopened).
 Command and setting names in Antigravity's own menus follow the editor display language (`package.nls.*.json`).
 
+## Files changed by other programs
+- An open file that changes on disk is shown again by itself; scroll position, sheet, zoom and edit mode are kept.
+- With unsaved edits a bar asks: **Load from disk** or **Keep mine**. Saving never overwrites a newer version without asking.
+- Unsaved edits survive a crash: they come back when the file is opened again.
+
 ## Features
 - **Breadcrumb** in the toolbar: click a part to show it in File Explorer; right-click for **Reveal in File Explorer** / **Copy Path**.
 - **Search**: Ctrl+F in every format (PDF too, via a text layer). Own find bar: highlights every match, Enter / Shift+Enter or F3 to step, Turkish-aware and accent-free ("kisa ozet" finds "Kısa Özet").
@@ -62,12 +67,14 @@ Command and setting names in Antigravity's own menus follow the editor display l
   - *Action list*: collects every table with a "Task" column (Owner / Due / Status optional; also Görev, Tarea, Tâche…) from the notes; filter, sort, export to Excel.
 - **Word editing**: highlight, ☐ to-do boxes (click to tick), links, insert table, add / remove rows and columns.
 - **Copy Claude Code questions**: Claude Code's question dialog text can't be selected. When Claude asks, a notification with a **Copy** button appears (setting `officeViewer.claudeQuestionPopup`); or run **Copy Claude Question** (Ctrl+Alt+Shift+C) to copy the latest question and its options.
+- **Copy for WhatsApp**: select text in the Claude Code chat, right-click → **Copy for WhatsApp**. Bold stays bold in WhatsApp and no `**` or backticks are left over. For a whole answer: press the copy button under it, then **Ctrl+Alt+Shift+W**. (Selected text gets its bold back from the chat files Claude Code keeps on this computer; nothing is sent anywhere.)
+  - *Without the extra step* (Windows): turn on `officeViewer.whatsappAutoConvert`. Copy as usual; the text is converted when you switch to WhatsApp or WhatsApp Web and gets its own form back when you leave. Code and text from elsewhere are not changed.
 - **Excel / CSV**: click a column letter to sort, filter box, fixed header row (view only, the file is not reordered).
 - **⚙ menu** (top-right):
   - *Auto save* — "use the editor setting", or any mix of: after typing stops, on tab/panel change, on leaving the window.
     Separate from the global `files.autoSave` (stored as a `[office-document]` language override).
   - *Appearance* — light / dark / theme page, full width, font size.
-  - *Opening and backup* — open in edit mode, `.docx.bak` backup on first save.
+  - *Opening and backup* — open in edit mode, `.bak` backup on first save (Word and Excel).
   - *Language* — English, Español, Français, Türkçe.
   - **Save / Cancel** — changes are only written when you press Save.
   - **Open settings in Antigravity** — all settings (`officeViewer.*`) in the Settings editor.
@@ -75,7 +82,11 @@ Command and setting names in Antigravity's own menus follow the editor display l
 ## Limits
 - `.docx` saving converts the page back to Word. Text, headings, bold/italic, lists and tables are kept;
   headers/footers, comments and custom styles can be lost. The first save keeps the original as `<name>.docx.bak` (can be turned off).
-- `.xlsx` saving keeps values and formulas; cell colours and fonts can be lost.
+- `.xlsx` saving writes only the edited cells: fonts, colours, column widths, charts and conditional formats stay.
+  Array formulas and table header / total rows are locked. Excel recalculates formulas when it opens the file.
+- `.ods` saving keeps values and formulas; formatting can be lost. **`.xls` saving also turns formulas into their last values**
+  (convert to `.xlsx` first: Tools → Export). The first save keeps the original as `<name>.bak`.
+- `.csv` saving leaves untouched cells, separators and line endings as they are; Windows-1254 files become UTF-8.
 - `.pptx` preview does not draw themes, charts, SmartArt or animations.
 
 ## Install in Antigravity
@@ -87,9 +98,10 @@ Command and setting names in Antigravity's own menus follow the editor display l
 To go back to the text editor for a file: right-click the tab → **Reopen Editor With…** → **Text Editor**.
 
 ## Develop
-Requires Node.js 18+.
+Requires Node.js 20+.
 - `npm install`, then `npm run watch` and press F5 in VS Code ("Run Extension").
-- `npm run typecheck` — TypeScript check; `npm run package` — builds the `.vsix`.
+- `npm test` — unit tests; `npm run typecheck` — TypeScript check; `npm run package` — checks, builds and creates the `.vsix`.
+- Every push runs the tests and the packaging on Windows and Linux (`.github/workflows/ci.yml`).
 - Sample files are in `samples/`.
 
 ```
@@ -102,6 +114,7 @@ src/                extension host (Node)
 webview/            browser side, one bundle per viewer
   common/           toolbar, ⚙ and Tools menus, styles, HTML sanitizer
   docx/ sheet/ pdf/ pptx/ vsix/ file/ actions/
-shared/             code used by both sides: translations (i18n.ts), syntax highlighting
+shared/             code used by both sides: translations (i18n.ts), syntax highlighting, lossless xlsx / csv saving
+test/               unit tests (`node --test`)
 package.nls*.json   command / setting names for the editor's own menus
 ```

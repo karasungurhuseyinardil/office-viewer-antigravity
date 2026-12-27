@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import { marked } from 'marked';
 import { htmlToDocx } from '../providers/docx';
 import { htmlToPdf, standaloneHtml } from './pdf';
+import { fileName } from '../notes/index';
 import { t } from '../lang';
 import type { Key } from '../../shared/i18n';
 import {
@@ -33,13 +34,13 @@ function decodeText(bytes: Uint8Array): string | undefined {
 }
 
 /** Code / text file → highlighted HTML page (for HTML and PDF export). */
-function codePage(code: string, fileName: string): string {
-  const { html } = highlightCode(code, fileName);
+function codePage(code: string, name: string): string {
+  const { html } = highlightCode(code, name);
   const css =
     `.code{font-family:Consolas,'Cascadia Mono',monospace;font-size:9.5pt;line-height:1.45;white-space:pre-wrap;` +
     `overflow-wrap:anywhere;background:#f8f8f8;border:1px solid #ddd;border-radius:4px;padding:10px}` +
     `body{${HIGHLIGHT_LIGHT_VARS}}${HIGHLIGHT_CSS}h1{font-size:14pt}`;
-  return standaloneHtml(fileName, `<h1>${escapeHtml(fileName)}</h1><pre class="code"><code>${html}</code></pre>`, css);
+  return standaloneHtml(name, `<h1>${escapeHtml(name)}</h1><pre class="code"><code>${html}</code></pre>`, css);
 }
 
 const FENCE = '```';
@@ -79,7 +80,7 @@ export function targetsFor(ext: string): Target[] {
   }
 }
 
-const baseName = (uri: vscode.Uri) => decodeURIComponent(uri.path.split('/').pop() ?? 'file').replace(/\.[^.]+$/, '');
+const baseName = (uri: vscode.Uri) => fileName(uri).replace(/\.[^.]+$/, '') || 'file';
 
 /** Asks which sheet to export when a workbook has several. */
 async function pickSheet(wb: XLSX.WorkBook): Promise<string | undefined> {
@@ -130,9 +131,9 @@ export async function convertBytes(bytes: Uint8Array, ext: string, target: Targe
   // Any other text / code file: highlighted HTML or PDF, or a Markdown code block.
   const code = decodeText(bytes);
   if (code !== undefined && (target === 'html' || target === 'pdf' || target === 'md')) {
-    const fileName = ext ? `${title}.${ext}` : title;
-    if (target === 'md') return text(`# ${fileName}\n\n${FENCE}${languageFor(fileName) ?? ''}\n${code}\n${FENCE}\n`);
-    const page = codePage(code, fileName);
+    const name = ext ? `${title}.${ext}` : title;
+    if (target === 'md') return text(`# ${name}\n\n${FENCE}${languageFor(name) ?? ''}\n${code}\n${FENCE}\n`);
+    const page = codePage(code, name);
     return target === 'html' ? text(page) : htmlToPdf(page);
   }
   throw new Error(t('cannotConvertTo', ext, label(target)));
@@ -175,7 +176,7 @@ export async function convertFile(uri: vscode.Uri, target?: Target): Promise<voi
 
   const open = t('open');
   const reveal = t('revealInFolder');
-  const pick = await vscode.window.showInformationMessage(t('savedFile', decodeURIComponent(dest.path.split('/').pop() ?? '')), open, reveal);
+  const pick = await vscode.window.showInformationMessage(t('savedFile', fileName(dest)), open, reveal);
   if (pick === open) await vscode.commands.executeCommand('vscode.open', dest);
   if (pick === reveal) await vscode.commands.executeCommand('revealFileInOS', dest);
 }

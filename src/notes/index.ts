@@ -76,7 +76,8 @@ export function dateFromName(name: string): Date | undefined {
   return undefined;
 }
 
-export const fileName = (uri: vscode.Uri) => decodeURIComponent(uri.path.split('/').pop() ?? '');
+/** Last part of the path. `uri.path` is already decoded: decoding again breaks names like "100% rapor.docx". */
+export const fileName = (uri: vscode.Uri) => uri.path.split('/').pop() ?? '';
 
 export function viewTypeFor(path: string): string | undefined {
   switch (extOf(path)) {

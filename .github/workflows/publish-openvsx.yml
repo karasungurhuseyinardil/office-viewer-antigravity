@@ -36,6 +36,22 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "*.vsix" --dir dist-vsix
           ls -l dist-vsix
 
+      - name: Check that the package matches the release tag
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          shopt -s nullglob
+          files=(dist-vsix/*.vsix)
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "::error::Expected one .vsix in release $TAG, found ${#files[@]}."
+            exit 1
+          fi
+          version=$(unzip -p "${files[0]}" extension/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::The package is version $version but the release tag is $TAG."
+            exit 1
+          fi
+
       - name: Publish to Open VSX
         run: |
           set +e

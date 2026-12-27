@@ -28,14 +28,18 @@ export interface InitMessage {
   line?: number;
   /** Full size when only the beginning of a huge file was sent. */
   totalSize?: number;
+  /** Same file, changed on disk: keep the reader's place. */
+  reload?: boolean;
+  /** Content with unsaved edits, restored after a restart. */
+  dirty?: boolean;
   base64: string;
 }
 
 export interface FormatHandlers {
-  /** Render the file. Called again on revert. */
+  /** Render the file. Called again on revert and, with `init.reload`, when the file changed on disk. */
   render(bytes: Uint8Array, init: InitMessage): Promise<void>;
-  /** Switch between view and edit mode (editable formats only). */
-  setEditing?(on: boolean): void;
+  /** Switch between view and edit mode (editable formats only). `focus`: move the cursor into the page. */
+  setEditing?(on: boolean, focus: boolean): void;
   /** Return current content for saving. */
   getContent?(): Promise<{ html?: string; base64?: string }>;
   /** Format-specific entries for the Araçlar menu (e.g. İçindekiler). */
@@ -108,10 +112,12 @@ export function showError(e: unknown) {
 /** Tell the host the document changed. Sent on every edit: the host marks the
  * tab dirty once and restarts the "Yazmayı bırakınca" auto save timer. */
 export function markDirty() {
-  vscode.postMessage({ type: 'dirty' });
+  // Numbered, so the host can tell which edits a save contained.
+  vscode.postMessage({ type: 'dirty', seq: ++editSeq });
   saveBtn?.removeAttribute('disabled');
 }
 
+let editSeq = 0;
 let saveBtn: HTMLButtonElement | undefined;
 
 /** Mirrors ViewerSettings in src/settings.ts. */
@@ -907,7 +913,7 @@ export function startViewer(handlers: FormatHandlers, extra?: HTMLElement) {
       return;
     }
     editing = !editing;
-    handlers.setEditing?.(editing);
+    handlers.setEditing?.(editing, true);
     refreshEditButton(true);
   });
   saveBtn.addEventListener('click', () => vscode.postMessage({ type: 'save' }));
@@ -1004,30 +1010,65 @@ export function startViewer(handlers: FormatHandlers, extra?: HTMLElement) {
     e.preventDefault();
   });
 
-  window.addEventListener('message', async (event) => {
-    const msg = event.data;
-    if (msg?.type === 'init') {
-      const init = msg as InitMessage;
+  // Shown when another program changed the file while there are unsaved edits here.
+  const diskBanner = el('div', { className: 'disk-banner banner-warn' });
+  diskBanner.setAttribute('role', 'alert');
+  diskBanner.hidden = true;
+  const diskButton = (label: string, title: string, type: string, primary = false) => {
+    const b = el('button', { textContent: label, title, className: primary ? 'primary' : '' });
+    b.addEventListener('click', () => {
+      diskBanner.hidden = true;
+      vscode.postMessage({ type });
+    });
+    return b;
+  };
+  diskBanner.append(
+    el('span', { textContent: t('diskChanged') }),
+    diskButton(t('diskLoad'), t('diskLoadTitle'), 'loadFromDisk'),
+    diskButton(t('diskKeep'), t('diskKeepTitle'), 'keepMine', true),
+  );
+  toolbar.after(diskBanner);
+
+  /** Elements that scroll, by selector (the page is rebuilt on reload). */
+  const scrollers = ['#content', '.grid-wrap', '.zip-list', '.zip-preview'];
+  const readScroll = () => scrollers.map((s) => [s, $(s)?.scrollTop ?? 0, $(s)?.scrollLeft ?? 0] as const);
+
+  const show = async (init: InitMessage) => {
+      const keepEditing = !!init.reload && editing;
+      const scroll = init.reload ? readScroll() : [];
+      diskBanner.hidden = true;
       renderCrumbs(init.crumbs?.length ? init.crumbs : [init.fileName]);
       canEdit = init.editable && !!handlers.setEditing;
       document.body.classList.toggle('can-edit', canEdit);
       editing = false;
-      saveBtn!.disabled = true;
+      saveBtn!.disabled = !init.dirty;
       refreshEditButton(canEdit);
       tools.setItems(toolsFor(init.ext, handlers.localTools ?? [], undefined, copyTool));
       fitToolbar();
       try {
         await handlers.render(base64ToBytes(init.base64), init);
-        editing = canEdit && !!init.startEditing;
-        handlers.setEditing?.(editing);
+        editing = canEdit && (init.reload ? keepEditing : !!init.startEditing || !!init.dirty);
+        // A reload must not pull the cursor away from wherever the user is typing.
+        handlers.setEditing?.(editing, !init.reload);
         refreshEditButton(canEdit);
         if (handlers.exports) tools.setItems(toolsFor(init.ext, handlers.localTools ?? [], handlers.exports(), copyTool));
         fitToolbar();
+        for (const [selector, top, left] of scroll) $(selector)?.scrollTo(left, top);
         if (init.find) findText(init.find);
         if (init.line) handlers.gotoLine?.(init.line);
       } catch (e) {
         showError(e);
       }
+  };
+
+  let showing = Promise.resolve();
+  window.addEventListener('message', async (event) => {
+    const msg = event.data;
+    if (msg?.type === 'init') {
+      // One at a time: a reload can arrive while the previous render is still running.
+      showing = showing.then(() => show(msg as InitMessage));
+    } else if (msg?.type === 'diskChanged') {
+      diskBanner.hidden = false;
     } else if (msg?.type === 'gotoLine') {
       handlers.gotoLine?.(Number(msg.line) || 1);
     } else if (msg?.type === 'find') {
@@ -1039,11 +1080,13 @@ export function startViewer(handlers: FormatHandlers, extra?: HTMLElement) {
     } else if (msg?.type === 'settingsError') {
       settings.failed(String(msg.message));
     } else if (msg?.type === 'saved') {
-      saveBtn!.disabled = true;
+      if (Number(msg.seq) >= editSeq) saveBtn!.disabled = true; // else: typed while saving
+      diskBanner.hidden = true;
     } else if (msg?.type === 'getContent') {
+      const seq = editSeq; // getContent takes its snapshot before it first waits
       try {
         const body = await handlers.getContent!();
-        vscode.postMessage({ type: 'response', requestId: msg.requestId, body });
+        vscode.postMessage({ type: 'response', requestId: msg.requestId, seq, body });
       } catch (e) {
         vscode.postMessage({ type: 'response', requestId: msg.requestId, error: e instanceof Error ? e.message : String(e) });
       }

@@ -359,6 +359,10 @@ button.icon { padding: 3px 7px; min-width: 28px; }
 .banner-info { background: var(--vscode-editorInfo-background, #3794ff22); }
 .banner-warn { background: var(--vscode-inputValidation-warningBackground, #cca70033); }
 .banner-error { background: var(--vscode-inputValidation-errorBackground, #f1484833); }
+.disk-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; user-select: none; }
+.disk-banner[hidden] { display: none; }
+.disk-banner span { flex: 1 1 240px; }
+.grid td.locked { opacity: 0.75; cursor: not-allowed; }
 
 #content { flex: 1; overflow: auto; padding: 24px 16px; }
 .loading, .error { padding: 24px; text-align: center; opacity: 0.8; }

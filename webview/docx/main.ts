@@ -1,9 +1,12 @@
+import JSZip from 'jszip';
 import mammoth from 'mammoth';
 import { $, el, locale, markDirty, setStatus, showBanner, startViewer, t } from '../common/bridge';
 
 let page: HTMLElement | undefined;
 let toc: HTMLElement | undefined;
 let editing = false;
+/** Parts of this file that saving would drop, in words (headers, comments, …). */
+let lostParts: string[] = [];
 /** null = automatic (shown on wide panels with headings). */
 let tocWanted: boolean | null = null;
 
@@ -285,9 +288,28 @@ document.addEventListener('selectionchange', () => {
 
 // ---------- Viewer ----------
 
+/** Saving rebuilds the file from the page, so parts the page does not show are lost. Finds the ones in use. */
+async function findLostParts(bytes: Uint8Array): Promise<string[]> {
+  const zip = await JSZip.loadAsync(bytes);
+  /** True when a matching part has an element `tag` that satisfies `test`. */
+  const has = async (part: RegExp, test: RegExp) => {
+    for (const file of zip.file(part)) if (test.test(await file.async('string'))) return true;
+    return false;
+  };
+  const text = /<w:t[ >][^<]*[^<\s]|<w:drawing|<w:pict|<w:fldSimple|<w:instrText/;
+  const out: string[] = [];
+  if (await has(/^word\/(header|footer)\d*\.xml$/, text)) out.push(t('lostHeaders'));
+  if (await has(/^word\/comments\.xml$/, /<w:comment /)) out.push(t('lostComments'));
+  // Ids -1 and 0 are the separators every file has.
+  if (await has(/^word\/(footnotes|endnotes)\.xml$/, /<w:(?:footnote|endnote) (?![^>]*w:type=)[^>]*w:id=/)) out.push(t('lostFootnotes'));
+  if (await has(/^word\/document\.xml$/, /<w:(?:ins|del) /)) out.push(t('lostRevisions'));
+  return out;
+}
+
 startViewer(
   {
     async render(bytes) {
+      lostParts = await findLostParts(bytes).catch(() => []);
       const result = await mammoth.convertToHtml(
         { arrayBuffer: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer },
         { includeDefaultStyleMap: true, styleMap: ['highlight => mark'] },
@@ -303,15 +325,15 @@ startViewer(
       buildToc();
       updateCounts();
     },
-    setEditing(on) {
+    setEditing(on, focus) {
       if (!page) return;
       editing = on;
       page.contentEditable = on ? 'true' : 'false';
       page.spellcheck = on;
       updateTableButtons();
       if (on) {
-        page.focus();
-        showBanner(t('docxEditBanner'), 'warn');
+        if (focus) page.focus();
+        showBanner(lostParts.length ? `${t('docxLost', lostParts.join(', '))} ${t('docxEditBanner')}` : t('docxEditBanner'), 'warn');
       } else {
         showBanner('');
       }

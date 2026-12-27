@@ -264,14 +264,21 @@ async function tarList(path: string, password?: string): Promise<ArchiveEntry[]>
   return entries;
 }
 
+/**
+ * bsdtar arguments that print one entry. Names come from the archive, so they are untrusted:
+ * "--" stops a name like "--use-compress-program=…" from being read as an option, and
+ * escaping keeps "a[1].txt" from being a pattern that matches "a1.txt".
+ */
+export function tarReadArgs(path: string, name: string, password?: string): string[] {
+  return [...(password ? ['--passphrase', password] : []), '-xOf', path, '--', name.replace(/[\\*?[\]]/g, '\\$&')];
+}
+
 async function tarRead(path: string, name: string, password?: string): Promise<Buffer> {
-  const tar = bsdtar();
-  const pw = password ? ['--passphrase', password] : [];
   try {
-    return await run(tar, [...pw, '-xOf', path, name], 180_000, MAX_OUT);
+    return await run(bsdtar(), tarReadArgs(path, name, password), 180_000, MAX_OUT);
   } catch (e) {
     // Archives created with a leading "./" keep it in the stored name.
-    return run(tar, [...pw, '-xOf', path, `./${name}`], 180_000, MAX_OUT).catch(() => Promise.reject(e));
+    return run(bsdtar(), tarReadArgs(path, `./${name}`, password), 180_000, MAX_OUT).catch(() => Promise.reject(e));
   }
 }
 

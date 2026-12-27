@@ -80,6 +80,45 @@ async function lastQuestions(file: string): Promise<Question[] | undefined> {
   return undefined;
 }
 
+/** Answers already read, per chat file; a file is read again only after it changed. */
+const readReplies = new Map<string, { size: number; replies: string[] }>();
+
+/** Markdown of Claude's recent answers in the newest chats, newest first. */
+export async function recentReplies(): Promise<string[]> {
+  const MAX = 4 * 1024 * 1024; // long chats: only the end
+  const out: string[] = [];
+  for (const file of (await candidates()).slice(0, 8)) {
+    const fh = await fs.open(file, 'r').catch(() => undefined);
+    if (!fh) continue;
+    try {
+      const { size } = await fh.stat();
+      const known = readReplies.get(file);
+      if (known?.size === size) {
+        out.push(...known.replies);
+        continue;
+      }
+      const replies: string[] = [];
+      const buf = Buffer.alloc(Math.min(size, MAX));
+      await fh.read(buf, 0, buf.length, size - buf.length);
+      for (const line of buf.toString('utf8').split('\n').reverse()) {
+        if (!line.includes('"assistant"')) continue;
+        try {
+          const { type, message } = JSON.parse(line);
+          if (type !== 'assistant' || !Array.isArray(message?.content)) continue;
+          for (const c of message.content) if (c?.type === 'text' && c.text) replies.push(c.text);
+        } catch {
+          // cut or half-written line
+        }
+      }
+      readReplies.set(file, { size, replies });
+      out.push(...replies);
+    } finally {
+      await fh.close();
+    }
+  }
+  return out;
+}
+
 /** Transcript folders to watch: the open workspace's, or all of them when none matches. */
 async function watchedDirs(): Promise<string[]> {
   const root = projectsDir();

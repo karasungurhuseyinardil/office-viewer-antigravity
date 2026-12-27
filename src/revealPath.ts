@@ -92,7 +92,7 @@ async function pathTextFrom(arg: unknown): Promise<string> {
 }
 
 /** Copies the focused webview's selection and returns it (or the clipboard as it was). */
-async function copyWebviewSelection(): Promise<string> {
+export async function copyWebviewSelection(): Promise<string> {
   const before = await vscode.env.clipboard.readText();
   await vscode.commands.executeCommand('editor.action.clipboardCopyAction');
   // The copy runs inside the webview and lands on the clipboard a moment later.

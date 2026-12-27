@@ -26,7 +26,7 @@
   "config.fullWidth": "Show the Word page at the full panel width (removes margins).",
   "config.fontScale": "Font size factor for Word and spreadsheets (1 = 100%).",
   "config.openInEditMode": "Open Word, Excel and CSV files directly in edit mode.",
-  "config.createBackup": "Keep the original as <name>.docx.bak on the first save of a Word file.",
+  "config.createBackup": "Keep the original as <name>.bak on the first save of a Word or Excel file.",
   "config.meetingNoteFileName": "File name of a new meeting note. `DD`, `MM`, `YYYY` become today's date. Example: `DD.MM.YYYY` → `22.10.2026.docx`.",
   "config.meetingNoteTemplate": "Optional template .docx (full path or relative to the workspace). Empty: the built-in template.",
   "config.autoSaveDeprecated": "Replaced by officeViewer.useEditorAutoSave and officeViewer.autoSaveTriggers.",
@@ -42,6 +42,8 @@
   "cmd.removeExplorerMenu": "Remove \"Open with …\" from the Windows File Explorer Menu",
   "config.sevenZipPath": "Path to `7z.exe` (7-Zip). Used for encrypted RAR / 7z archives. Empty: found automatically.",
   "cmd.copyClaudeQuestion": "Copy Claude Question",
+  "cmd.copyForWhatsApp": "Copy for WhatsApp",
+  "config.whatsappAutoConvert": "Windows: text copied from the Claude Code chat gets WhatsApp formatting (bold stays bold, no `**`) when you switch to WhatsApp or WhatsApp Web. In other programs it is pasted as copied. Code and text from elsewhere are not changed. While this is on, a small background helper checks which window is in front.",
   "config.claudeQuestionPopup": "Show a notification with a **Copy** button when Claude Code asks a question (its question dialog text cannot be selected).",
   "cmd.revealPath": "Reveal Path in File Explorer"
 }

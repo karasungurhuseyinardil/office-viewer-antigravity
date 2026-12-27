@@ -4,6 +4,8 @@ import { applySettingsFromWebview, readSettings } from '../settings';
 import { currentLang, t } from '../lang';
 import { lineOnOpen, textEditorAllowed } from '../textAllow';
 import { ArchiveError, installSevenZip, listArchive, readArchiveEntry } from '../archive';
+import { backupKey, orphanBackups, packBackup, unpackBackup } from './backupFile';
+import { DocState, type Stamp } from './docState';
 
 /** Error text + what the webview should offer (password box, 7-Zip install). */
 function archiveFailure(e: unknown): { error: string; code?: string } {
@@ -37,8 +39,19 @@ export class OfficeDocument implements vscode.CustomDocument {
   savedOnce = false;
   /** Full file size when only the start of a huge file was read. */
   totalSize?: number;
-  /** True between the first edit and the next save/revert. */
-  dirty = false;
+  readonly state = new DocState();
+  /** Save in progress: saves run one after the other. */
+  saving: Promise<void> | undefined;
+  /** The next save drops the edits and loads the file from disk instead (see loadFromDisk). */
+  discardOnSave = false;
+  /** Waits for a burst of file events to settle. */
+  diskTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Backup of an earlier session this document was opened from; removed once it is no longer needed. */
+  restoredFrom: vscode.Uri | undefined;
+  /** Number of the newest backup: VS Code also asks to delete the ones it replaced. */
+  backupCount = 0;
+  /** Found by us, not by the editor, which therefore does not know yet that there are unsaved edits. */
+  recovered = false;
   /** "Yazmayı bırakınca" auto save timer. */
   saveTimer: ReturnType<typeof setTimeout> | undefined;
   constructor(
@@ -48,7 +61,24 @@ export class OfficeDocument implements vscode.CustomDocument {
   dispose(): void {}
 }
 
-type Pending = { resolve(p: ContentPayload): void; reject(e: Error): void };
+/** Content plus the number of the newest edit in it. */
+interface Snapshot {
+  body: ContentPayload;
+  seq: number;
+}
+type Pending = { resolve(p: Snapshot): void; reject(e: Error): void };
+
+async function stampOf(uri: vscode.Uri): Promise<Stamp | undefined> {
+  try {
+    const { mtime, size } = await vscode.workspace.fs.stat(uri);
+    return { mtime, size };
+  } catch {
+    return undefined; // deleted, or a scheme without stat
+  }
+}
+
+/** How often a visible file is compared with the one on disk, in addition to file events. */
+const DISK_CHECK_MS = 3000;
 
 /** Every open viewer panel across all formats, so commands can find the active file. */
 const openPanels = new Map<vscode.WebviewPanel, vscode.Uri>();
@@ -131,7 +161,7 @@ export class OfficeEditorProvider implements vscode.CustomEditorProvider<OfficeD
   static reloadAll() {
     for (const provider of OfficeEditorProvider.all) {
       for (const [doc, panel] of provider.panels) {
-        if (doc.dirty) continue;
+        if (doc.state.dirty) continue;
         const distRoot = vscode.Uri.joinPath(provider.context.extensionUri, 'dist', 'webview');
         panel.webview.html = provider.getHtml(panel.webview, distRoot);
       }
@@ -153,32 +183,176 @@ export class OfficeEditorProvider implements vscode.CustomEditorProvider<OfficeD
   }
 
   async openCustomDocument(uri: vscode.Uri, openContext: vscode.CustomDocumentOpenContext): Promise<OfficeDocument> {
-    const source = openContext.backupId ? vscode.Uri.parse(openContext.backupId) : uri;
-    const max = this.options.maxBytes;
-    if (max && source.scheme === 'file') {
-      const { size } = await vscode.workspace.fs.stat(source);
-      if (size > max) {
-        // Only the beginning of very large files (ISO images, videos, dumps...).
-        const handle = await fsOpen(source.fsPath, 'r');
-        try {
-          const head = new Uint8Array(1024 * 1024);
-          const { bytesRead } = await handle.read(head, 0, head.length, 0);
-          const doc = new OfficeDocument(uri, head.subarray(0, bytesRead));
-          doc.totalSize = size;
-          return doc;
-        } finally {
-          await handle.close();
-        }
-      }
+    const doc = new OfficeDocument(uri, new Uint8Array());
+    if (openContext.backupId && (await this.restore(doc, vscode.Uri.parse(openContext.backupId)))) return doc;
+    // The editor notes down backups only now and then. After a crash it may know nothing about the
+    // last one, or point to one that is gone, so look for it ourselves.
+    const orphan = await this.findOrphan(doc);
+    if (orphan && (await this.restore(doc, orphan))) {
+      doc.recovered = true;
+      return doc;
     }
-    const bytes = await vscode.workspace.fs.readFile(source);
-    return new OfficeDocument(uri, bytes);
+    await this.load(doc);
+    return doc;
+  }
+
+  // ---------- Crash backups of unsaved edits ----------
+
+  private get backupFolder() {
+    return vscode.Uri.joinPath(this.context.globalStorageUri, 'unsaved');
+  }
+
+  private backupKey(doc: OfficeDocument) {
+    const uri = doc.uri.toString();
+    return backupKey(this.options.viewType + ' ' + (process.platform === 'linux' ? uri : uri.toLowerCase()));
+  }
+
+  private backupUri(doc: OfficeDocument) {
+    return vscode.Uri.joinPath(this.backupFolder, `${this.backupKey(doc)}.${process.pid}`);
+  }
+
+  /** Newest backup of this file left behind by an editor that is no longer running. */
+  private async findOrphan(doc: OfficeDocument): Promise<vscode.Uri | undefined> {
+    if (!this.options.editable) return undefined;
+    const entries = await vscode.workspace.fs.readDirectory(this.backupFolder).then(undefined, () => []);
+    let newest: { uri: vscode.Uri; mtime: number } | undefined;
+    for (const name of orphanBackups(entries.map(([n]) => n), this.backupKey(doc))) {
+      const uri = vscode.Uri.joinPath(this.backupFolder, name);
+      const mtime = (await stampOf(uri))?.mtime ?? 0;
+      if (!newest || mtime > newest.mtime) newest = { uri, mtime };
+    }
+    return newest?.uri;
+  }
+
+  /** Opens `doc` with the unsaved edits in `backup`. False when that backup can't be read. */
+  private async restore(doc: OfficeDocument, backup: vscode.Uri): Promise<boolean> {
+    try {
+      const { bytes, stamp } = unpackBackup(await vscode.workspace.fs.readFile(backup));
+      doc.bytes = bytes;
+      // The version the edits are based on: if the file changed since, the user is asked.
+      doc.state.loaded(stamp ?? (await stampOf(doc.uri)));
+      doc.state.dirty = true;
+      doc.restoredFrom = backup;
+      return true;
+    } catch (e) {
+      console.error('Office Viewer: could not read backup', e);
+      return false;
+    }
+  }
+
+  private async removeRestored(doc: OfficeDocument): Promise<void> {
+    const uri = doc.restoredFrom;
+    doc.restoredFrom = undefined;
+    if (uri && uri.toString() !== this.backupUri(doc).toString()) await vscode.workspace.fs.delete(uri).then(undefined, () => undefined);
+  }
+
+  /** No unsaved edits any more. */
+  private async removeBackups(doc: OfficeDocument): Promise<void> {
+    await this.removeRestored(doc);
+    if (this.options.editable) await vscode.workspace.fs.delete(this.backupUri(doc)).then(undefined, () => undefined);
+  }
+
+  /** Reads the file from disk into `doc`. */
+  private async load(doc: OfficeDocument): Promise<void> {
+    const { uri } = doc;
+    const stamp = await stampOf(uri); // before reading: a change during the read is noticed later
+    const max = this.options.maxBytes;
+    if (max && stamp && stamp.size > max && uri.scheme === 'file') {
+      // Only the beginning of very large files (ISO images, videos, dumps...).
+      const handle = await fsOpen(uri.fsPath, 'r');
+      try {
+        const head = new Uint8Array(1024 * 1024);
+        const { bytesRead } = await handle.read(head, 0, head.length, 0);
+        doc.bytes = head.subarray(0, bytesRead);
+        doc.totalSize = stamp.size;
+      } finally {
+        await handle.close();
+      }
+    } else {
+      doc.bytes = await vscode.workspace.fs.readFile(uri);
+      doc.totalSize = undefined;
+    }
+    doc.state.loaded(stamp);
+  }
+
+  // ---------- Changes made by other programs ----------
+
+  /** Follows the file on disk while its viewer is open. */
+  private watch(doc: OfficeDocument, panel: vscode.WebviewPanel): vscode.Disposable {
+    // The folder is watched, not the name: "[" or "{" in a file name would be read as a pattern.
+    const watcher = vscode.workspace.createFileSystemWatcher(new vscode.RelativePattern(vscode.Uri.joinPath(doc.uri, '..'), '*'));
+    const path = (uri: vscode.Uri) => (process.platform === 'linux' ? uri.path : uri.path.toLowerCase());
+    const own = path(doc.uri);
+    const onEvent = (uri: vscode.Uri) => {
+      if (path(uri) === own) this.scheduleDiskCheck(doc);
+    };
+    // Events can be missed: the watcher starts a moment after the file was read, and some folders
+    // send none (network drives, excluded folders). So a visible file is also looked at now and then.
+    const timer = doc.uri.scheme === 'file' ? setInterval(() => panel.visible && this.scheduleDiskCheck(doc), DISK_CHECK_MS) : undefined;
+    return vscode.Disposable.from(
+      { dispose: () => clearInterval(timer) },
+      watcher,
+      watcher.onDidChange(onEvent),
+      watcher.onDidCreate(onEvent), // programs that save by replacing the file
+      panel.onDidChangeViewState(() => panel.visible && this.scheduleDiskCheck(doc)),
+      vscode.window.onDidChangeWindowState((s) => s.focused && panel.visible && this.scheduleDiskCheck(doc)),
+    );
+  }
+
+  private scheduleDiskCheck(doc: OfficeDocument, delay = 250) {
+    clearTimeout(doc.diskTimer);
+    doc.diskTimer = setTimeout(() => {
+      this.checkDisk(doc).catch((e) => console.error('Office Viewer: could not reload', e));
+    }, delay);
+  }
+
+  private async checkDisk(doc: OfficeDocument, emptySeen = false): Promise<void> {
+    const panel = this.panels.get(doc);
+    if (!panel || doc.saving) return; // a save compares versions itself
+    const disk = await stampOf(doc.uri);
+    const action = doc.state.onDiskChange(disk);
+    if (action === 'nothing') return;
+    if (disk!.size === 0 && !emptySeen) {
+      // Usually another program is between emptying and writing the file.
+      clearTimeout(doc.diskTimer);
+      doc.diskTimer = setTimeout(() => void this.checkDisk(doc, true).catch(() => undefined), 1000);
+      return;
+    }
+    if (action === 'ask') {
+      panel.webview.postMessage({ type: 'diskChanged' });
+      return;
+    }
+    await this.reload(doc);
+  }
+
+  private async reload(doc: OfficeDocument): Promise<void> {
+    await this.load(doc);
+    await this.removeBackups(doc);
+    const panel = this.panels.get(doc);
+    if (panel) this.postInit(doc, panel, true);
+  }
+
+  /**
+   * Drops unsaved edits and shows the file as it is on disk. The editor only clears its
+   * "unsaved" mark after a save, so this runs through one that writes nothing.
+   */
+  private async loadFromDisk(doc: OfficeDocument): Promise<void> {
+    if (!doc.state.dirty) return this.reload(doc);
+    doc.discardOnSave = true;
+    try {
+      await vscode.workspace.save(doc.uri);
+    } finally {
+      doc.discardOnSave = false;
+    }
   }
 
   async resolveCustomEditor(doc: OfficeDocument, panel: vscode.WebviewPanel): Promise<void> {
     this.panels.set(doc, panel);
     openPanels.set(panel, doc.uri);
+    const watching = this.watch(doc, panel);
     panel.onDidDispose(() => {
+      watching.dispose();
+      clearTimeout(doc.diskTimer);
       clearTimeout(doc.saveTimer);
       this.panels.delete(doc);
       openPanels.delete(panel);
@@ -191,16 +365,29 @@ export class OfficeEditorProvider implements vscode.CustomEditorProvider<OfficeD
     panel.webview.onDidReceiveMessage(async (msg) => {
       switch (msg?.type) {
         case 'ready':
+          doc.state.pageLoaded();
           postSettings(panel);
           this.postInit(doc, panel);
+          if (doc.recovered) {
+            doc.recovered = false;
+            this.changeEmitter.fire({ document: doc }); // marks the tab as unsaved
+            void vscode.window.showInformationMessage(t('recovered', doc.uri.path.split('/').pop() ?? ''));
+          }
+          if (doc.restoredFrom) this.scheduleDiskCheck(doc);
           break;
         case 'dirty':
           if (!this.options.editable) break;
-          if (!doc.dirty) {
-            doc.dirty = true;
-            this.changeEmitter.fire({ document: doc });
-          }
+          doc.state.edited(Number(msg.seq) || 0);
+          // Every edit is reported: the editor renews its crash backup after each one.
+          this.changeEmitter.fire({ document: doc });
           this.scheduleDelayedSave(doc);
+          break;
+        case 'loadFromDisk':
+          await this.loadFromDisk(doc);
+          break;
+        case 'keepMine':
+          // The next save may replace the version that is on disk now.
+          doc.state.stamp = await stampOf(doc.uri);
           break;
         case 'save':
           await vscode.commands.executeCommand('workbench.action.files.save');
@@ -277,7 +464,7 @@ export class OfficeEditorProvider implements vscode.CustomEditorProvider<OfficeD
           if (!p) break;
           this.pending.delete(msg.requestId);
           if (msg.error) p.reject(new Error(String(msg.error)));
-          else p.resolve(msg.body as ContentPayload);
+          else p.resolve({ body: msg.body as ContentPayload, seq: Number(msg.seq) || 0 });
           break;
         }
       }
@@ -294,7 +481,12 @@ export class OfficeEditorProvider implements vscode.CustomEditorProvider<OfficeD
     if (useEditorSetting || !triggers.includes('afterDelay')) return;
     const delay = Math.max(200, vscode.workspace.getConfiguration('files').get<number>('autoSaveDelay', 1000));
     doc.saveTimer = setTimeout(() => {
-      if (doc.dirty && this.panels.has(doc)) vscode.workspace.save(doc.uri);
+      void (async () => {
+        if (!doc.state.dirty || !this.panels.has(doc)) return;
+        // Never interrupt typing with a question: the viewer's banner asks instead.
+        if (doc.state.changedOnDisk(await stampOf(doc.uri))) this.scheduleDiskCheck(doc);
+        else await vscode.workspace.save(doc.uri);
+      })();
     }, delay);
   }
 
@@ -313,7 +505,7 @@ export class OfficeEditorProvider implements vscode.CustomEditorProvider<OfficeD
 
   /** Araçlar menu: export, compare, search, action list. */
   private async runTool(doc: OfficeDocument, id: string, format?: unknown) {
-    if ((id === 'export' || id === 'compare') && doc.dirty) {
+    if ((id === 'export' || id === 'compare') && doc.state.dirty) {
       const save = t('saveAndContinue');
       const pick = await vscode.window.showWarningMessage(
         t('unsavedWarning'),
@@ -340,7 +532,8 @@ export class OfficeEditorProvider implements vscode.CustomEditorProvider<OfficeD
     }
   }
 
-  private postInit(doc: OfficeDocument, panel: vscode.WebviewPanel) {
+  /** Sends the file to the page. `reload`: same file, new content — the page keeps its place. */
+  private postInit(doc: OfficeDocument, panel: vscode.WebviewPanel, reload = false) {
     const find = findOnOpen.get(doc.uri.toString());
     findOnOpen.delete(doc.uri.toString());
     const line = lineOnOpen.get(doc.uri.toString());
@@ -357,11 +550,13 @@ export class OfficeEditorProvider implements vscode.CustomEditorProvider<OfficeD
       find,
       line,
       totalSize: doc.totalSize,
+      reload,
+      dirty: doc.state.dirty,
       base64: Buffer.from(doc.bytes).toString('base64'),
     });
   }
 
-  private requestContent(doc: OfficeDocument): Promise<ContentPayload> {
+  private requestContent(doc: OfficeDocument): Promise<Snapshot> {
     const panel = this.panels.get(doc);
     if (!panel) return Promise.reject(new Error('Editor is closed.'));
     const requestId = this.nextRequestId++;
@@ -374,43 +569,81 @@ export class OfficeEditorProvider implements vscode.CustomEditorProvider<OfficeD
     });
   }
 
-  private async currentBytes(doc: OfficeDocument): Promise<Uint8Array> {
-    if (!this.options.editable || !this.options.toBytes) return doc.bytes;
-    return this.options.toBytes(await this.requestContent(doc), doc);
+  /** File bytes of what the page shows now, and the number of the newest edit in them. */
+  private async currentBytes(doc: OfficeDocument): Promise<{ bytes: Uint8Array; seq: number }> {
+    if (!this.options.editable || !this.options.toBytes) return { bytes: doc.bytes, seq: 0 };
+    const { body, seq } = await this.requestContent(doc);
+    return { bytes: await this.options.toBytes(body, doc), seq };
   }
 
   async saveCustomDocument(doc: OfficeDocument): Promise<void> {
     if (!this.options.editable) return;
+    while (doc.saving) await doc.saving.catch(() => undefined);
     clearTimeout(doc.saveTimer);
-    const bytes = await this.currentBytes(doc);
+    doc.saving = this.save(doc);
+    try {
+      await doc.saving;
+    } finally {
+      doc.saving = undefined;
+    }
+  }
+
+  private async save(doc: OfficeDocument): Promise<void> {
+    if (doc.discardOnSave) return this.reload(doc);
+    if (doc.state.changedOnDisk(await stampOf(doc.uri))) {
+      const [overwrite, load] = [t('diskOverwrite'), t('diskLoad')];
+      const pick = await vscode.window.showWarningMessage(t('diskChangedSave', doc.uri.path.split('/').pop() ?? ''), { modal: true }, overwrite, load);
+      if (pick === load) return this.reload(doc);
+      if (pick !== overwrite) throw new vscode.CancellationError(); // stays unsaved
+    }
+    const { bytes, seq } = await this.currentBytes(doc);
     if (!doc.savedOnce && this.options.beforeFirstSave) await this.options.beforeFirstSave(doc);
     await vscode.workspace.fs.writeFile(doc.uri, bytes);
     doc.bytes = bytes;
     doc.savedOnce = true;
-    doc.dirty = false;
-    this.panels.get(doc)?.webview.postMessage({ type: 'saved' });
+    const newer = doc.state.saved(seq, await stampOf(doc.uri));
+    this.panels.get(doc)?.webview.postMessage({ type: 'saved', seq });
+    if (!newer) await this.removeBackups(doc);
+    else {
+      // Typed while saving. The editor marks the file as saved once we return, so report the
+      // edits again after that; otherwise closing the tab would drop them without asking.
+      setTimeout(() => {
+        if (!doc.state.dirty || !this.panels.has(doc)) return;
+        this.changeEmitter.fire({ document: doc });
+        this.scheduleDelayedSave(doc);
+      }, 100);
+    }
   }
 
   async saveCustomDocumentAs(doc: OfficeDocument, destination: vscode.Uri): Promise<void> {
-    await vscode.workspace.fs.writeFile(destination, await this.currentBytes(doc));
+    await vscode.workspace.fs.writeFile(destination, (await this.currentBytes(doc)).bytes);
   }
 
   async revertCustomDocument(doc: OfficeDocument): Promise<void> {
     clearTimeout(doc.saveTimer);
-    doc.bytes = await vscode.workspace.fs.readFile(doc.uri);
-    doc.dirty = false;
-    const panel = this.panels.get(doc);
-    if (panel) this.postInit(doc, panel);
+    await this.reload(doc);
   }
 
   async backupCustomDocument(
     doc: OfficeDocument,
-    ctx: vscode.CustomDocumentBackupContext,
+    _ctx: vscode.CustomDocumentBackupContext,
+    token: vscode.CancellationToken,
   ): Promise<vscode.CustomDocumentBackup> {
-    await vscode.workspace.fs.writeFile(ctx.destination, await this.currentBytes(doc));
+    const { bytes } = await this.currentBytes(doc);
+    if (token.isCancellationRequested) throw new vscode.CancellationError();
+    // Always the same file, replaced in one step: a crash at any moment leaves a complete backup.
+    const uri = this.backupUri(doc);
+    const temp = uri.with({ path: uri.path + '.tmp' });
+    await vscode.workspace.fs.writeFile(temp, packBackup(bytes, doc.state.stamp));
+    await vscode.workspace.fs.rename(temp, uri, { overwrite: true });
+    if (doc.state.dirty) await this.removeRestored(doc);
+    else await this.removeBackups(doc); // saved meanwhile
+    const count = ++doc.backupCount;
     return {
-      id: ctx.destination.toString(),
-      delete: () => vscode.workspace.fs.delete(ctx.destination).then(undefined, () => undefined),
+      id: uri.toString(),
+      delete: () => {
+        if (count === doc.backupCount) void this.removeBackups(doc);
+      },
     };
   }
 

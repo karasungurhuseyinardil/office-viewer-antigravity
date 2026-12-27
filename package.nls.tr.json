@@ -26,7 +26,7 @@
   "config.fullWidth": "Word sayfasını panelin tam genişliğinde göster (kenar boşluklarını kaldırır).",
   "config.fontScale": "Word ve tablo yazı boyutu çarpanı (1 = %100).",
   "config.openInEditMode": "Word, Excel ve CSV dosyaları doğrudan Düzenle modunda açılsın.",
-  "config.createBackup": "Word dosyasının ilk kaydında orijinali <ad>.docx.bak olarak yedekle.",
+  "config.createBackup": "Word veya Excel dosyasının ilk kaydında orijinali <ad>.bak olarak yedekle.",
   "config.meetingNoteFileName": "Yeni toplantı notunun dosya adı. `DD`, `MM`, `YYYY` bugünün tarihiyle değişir. Örnek: `DD.MM.YYYY` → `22.10.2026.docx`.",
   "config.meetingNoteTemplate": "İsteğe bağlı şablon .docx dosyasının yolu (tam yol ya da çalışma alanına göre). Boşsa hazır şablon kullanılır.",
   "config.autoSaveDeprecated": "Yerine officeViewer.useEditorAutoSave ve officeViewer.autoSaveTriggers kullanılır.",
@@ -42,6 +42,8 @@
   "cmd.removeExplorerMenu": "Windows Dosya Gezgini Menüsünden \"… ile Aç\"ı Kaldır",
   "config.sevenZipPath": "`7z.exe` (7-Zip) yolu. Şifreli RAR / 7z arşivleri için kullanılır. Boş: otomatik bulunur.",
   "cmd.copyClaudeQuestion": "Claude Sorusunu Kopyala",
+  "cmd.copyForWhatsApp": "WhatsApp için Kopyala",
+  "config.whatsappAutoConvert": "Windows: Claude Code sohbetinden kopyalanan metin, WhatsApp veya WhatsApp Web penceresine geçince WhatsApp biçimine çevrilir (kalınlar kalın kalır, `**` görünmez). Başka programlara kopyalandığı gibi yapıştırılır. Kodlara ve başka yerden kopyalananlara dokunulmaz. Açıkken arka planda çalışan küçük bir yardımcı, öndeki pencerenin hangisi olduğuna bakar.",
   "config.claudeQuestionPopup": "Claude Code soru sorduğunda **Kopyala** butonlu bildirim göster (soru penceresindeki metin seçilemiyor).",
   "cmd.revealPath": "Yolu Dosya Gezgini’nde Göster"
 }

@@ -1,11 +1,12 @@
 import * as vscode from 'vscode';
-import { activeViewerUri, crumbUri, OfficeEditorProvider } from './providers/base';
+import { activeViewerUri, crumbUri, type OfficeDocument, OfficeEditorProvider } from './providers/base';
 import { htmlToDocx } from './providers/docx';
 import { registerAutoSaveSync } from './autoSave';
 import { newMeetingNote } from './meetingNote';
 import { readSettings } from './settings';
 import { convertFile, type Target } from './convert/index';
 import { compareFile, registerCompareProvider } from './compare';
+import { fileName } from './notes/index';
 import { searchNotes } from './notes/search';
 import { showActionList } from './notes/actions';
 import { registerOpenAll } from './openAll';
@@ -13,6 +14,8 @@ import { decompile, registerDecompiledProvider } from './decompile';
 import { addExplorerMenu, removeExplorerMenu } from './explorerMenu';
 import { t } from './lang';
 import { revealPath } from './revealPath';
+import { copyForWhatsApp } from './whatsapp';
+import { registerWhatsAppAuto } from './whatsappAuto';
 import { copyClaudeQuestion, registerClaudeQuestionWatcher } from './claudeQuestion';
 import { initOpenWith } from './openWith';
 import type { Key } from '../shared/i18n';
@@ -44,11 +47,23 @@ function targetUri(arg: unknown): vscode.Uri | undefined {
   return typeof depth === 'number' ? crumbUri(uri, depth) : uri;
 }
 
+/** Copies the original to "<name>.bak" once, before the first save changes it (can be turned off). */
+async function keepOriginal(doc: OfficeDocument): Promise<void> {
+  if (!readSettings().createBackup) return;
+  const backup = doc.uri.with({ path: doc.uri.path + '.bak' });
+  try {
+    await vscode.workspace.fs.stat(backup);
+  } catch {
+    await vscode.workspace.fs.copy(doc.uri, backup, { overwrite: false });
+  }
+}
+
 export function activate(context: vscode.ExtensionContext) {
   initOpenWith(context);
   registerAutoSaveSync(context);
   registerOpenAll(context);
   registerClaudeQuestionWatcher(context);
+  registerWhatsAppAuto(context);
   context.subscriptions.push(
     vscode.commands.registerCommand('officeViewer.revealInExplorer', (arg?: unknown) => {
       const uri = targetUri(arg);
@@ -62,6 +77,7 @@ export function activate(context: vscode.ExtensionContext) {
       vscode.window.setStatusBarMessage(t('pathCopied'), 2000);
     }),
     vscode.commands.registerCommand('officeViewer.revealPath', safe('cmdRevealPath', revealPath)),
+    vscode.commands.registerCommand('officeViewer.copyForWhatsApp', safe('cmdCopyForWhatsApp', copyForWhatsApp)),
     vscode.commands.registerCommand('officeViewer.copyClaudeQuestion', safe('cmdCopyClaudeQuestion', copyClaudeQuestion)),
     registerCompareProvider(),
     registerDecompiledProvider(),
@@ -107,22 +123,17 @@ export function activate(context: vscode.ExtensionContext) {
       script: 'docx',
       editable: true,
       toBytes: (payload) => htmlToDocx(payload.html ?? ''),
-      // HTML -> docx loses some formatting, so keep the original once (can be turned off).
-      beforeFirstSave: async (doc) => {
-        if (!readSettings().createBackup) return;
-        const backup = doc.uri.with({ path: doc.uri.path + '.bak' });
-        try {
-          await vscode.workspace.fs.stat(backup);
-        } catch {
-          await vscode.workspace.fs.copy(doc.uri, backup, { overwrite: false });
-        }
-      },
+      beforeFirstSave: keepOriginal,
     }),
     OfficeEditorProvider.register(context, {
       viewType: 'officeViewer.sheet',
       script: 'sheet',
       editable: true,
       toBytes: async (payload) => Buffer.from(payload.base64 ?? '', 'base64'),
+      // CSV is saved cell by cell and stays plain text; workbooks get a safety copy.
+      beforeFirstSave: async (doc) => {
+        if (!/\.csv$/i.test(doc.uri.path)) await keepOriginal(doc);
+      },
     }),
     OfficeEditorProvider.register(context, { viewType: 'officeViewer.pdf', script: 'pdf', editable: false }),
     OfficeEditorProvider.register(context, { viewType: 'officeViewer.pptx', script: 'pptx', editable: false }),
@@ -137,7 +148,7 @@ export function activate(context: vscode.ExtensionContext) {
         if (!uri || !uri.path.toLowerCase().endsWith('.vsix')) return;
         await vscode.commands.executeCommand('workbench.extensions.installExtension', uri);
         const reload = t('reloadWindow');
-        const pick = await vscode.window.showInformationMessage(t('vsixInstalled', decodeURIComponent(uri.path.split('/').pop() ?? '')), reload);
+        const pick = await vscode.window.showInformationMessage(t('vsixInstalled', fileName(uri)), reload);
         if (pick === reload) await vscode.commands.executeCommand('workbench.action.reloadWindow');
       }),
     ),

@@ -1,6 +1,9 @@
 import * as XLSX from 'xlsx';
 import * as cptable from 'xlsx/dist/cpexcel.full.mjs';
-import { $, bytesToBase64, el, markDirty, setStatus, showBanner, startViewer, t } from '../common/bridge';
+import { type CsvFile, csvValue, parseCsv, writeCsv } from '../../shared/csv';
+import { editText, parseInput } from '../../shared/cellInput';
+import { browserXml, type CellEdit, inRange, patchXlsx, readLocks, type SheetLocks, type WorkbookEdits } from '../../shared/xlsxPatch';
+import { $, bytesToBase64, el, lang, markDirty, setStatus, showBanner, showToast, startViewer, t } from '../common/bridge';
 
 XLSX.set_cptable(cptable);
 
@@ -9,8 +12,12 @@ const MAX_COLS = 200;
 
 let wb: XLSX.WorkBook | undefined;
 let ext = 'xlsx';
-let hadBom = false;
-let csvSep = ',';
+/** File as it was opened; .xlsx saving patches the edited cells into it. */
+let original = new Uint8Array();
+let csv: CsvFile | undefined;
+let edits: WorkbookEdits = new Map();
+let locks = new Map<string, SheetLocks>();
+let date1904 = false;
 let activeSheet = 0;
 let editing = false;
 
@@ -74,27 +81,39 @@ function displayText(cell: XLSX.CellObject | undefined): string {
   }
 }
 
-/** Writes typed text back into the worksheet. */
+const isDateCell = (cell: XLSX.CellObject | undefined) => !date1904 && !!cell?.z && XLSX.SSF.is_date(String(cell.z));
+
+/** Text put into a cell when it is entered. */
+function cellEditText(cell: XLSX.CellObject | undefined): string {
+  if (!cell) return '';
+  return csv ? String(cell.v ?? '') : editText(cell, isDateCell(cell), lang);
+}
+
+/** Stores typed text in the worksheet and remembers the cell for saving. */
 function writeCell(ws: XLSX.WorkSheet, addr: string, text: string) {
-  if (text === '') {
-    delete ws[addr];
-    return;
-  }
-  if (text.startsWith('=') && text.length > 1) {
-    ws[addr] = { t: 'n', f: text.slice(1) } as XLSX.CellObject;
-    return;
-  }
-  const num = text.trim().replace(/\s/g, '');
-  if (/^-?\d+([.,]\d+)?$/.test(num)) {
-    ws[addr] = { t: 'n', v: Number(num.replace(',', '.')) };
-    return;
-  }
-  // TRUE / FALSE in the UI languages (en, tr, es, fr).
-  if (/^(true|false|doğru|yanlış|verdadero|falso|vrai|faux)$/i.test(text.trim())) {
-    ws[addr] = { t: 'b', v: /^(true|doğru|verdadero|vrai)$/i.test(text.trim()) };
-    return;
-  }
-  ws[addr] = { t: 's', v: text };
+  const before = ws[addr] as XLSX.CellObject | undefined;
+  // CSV has no types: what is typed is what is saved.
+  const edit: CellEdit = csv ? (text === '' ? { t: 'clear' } : { t: 's', v: text }) : parseInput(text, before, isDateCell(before), lang);
+  const name = wb!.SheetNames[activeSheet];
+  if (!edits.has(name)) edits.set(name, new Map());
+  edits.get(name)!.set(addr, edit);
+  // The number format stays with the cell, also when it is emptied.
+  const z = before?.z !== undefined ? { z: before.z } : {};
+  if (edit.t === 'clear') {
+    if (before?.z !== undefined) ws[addr] = { t: 'z', ...z } as XLSX.CellObject;
+    else delete ws[addr];
+  } else if (edit.t === 'f') ws[addr] = { t: 'n', f: edit.f, ...z } as XLSX.CellObject;
+  else ws[addr] = { t: edit.t, v: edit.v, ...z } as XLSX.CellObject;
+}
+
+/** Why a cell can't be edited here, or undefined when it can. */
+function lockReason(addr: string): string | undefined {
+  const lock = locks.get(wb!.SheetNames[activeSheet]);
+  if (!lock) return undefined;
+  const { r, c } = XLSX.utils.decode_cell(addr);
+  if (lock.arrays.some((x) => inRange(x, r, c))) return t('lockedArray');
+  if (lock.tables.some((x) => inRange(x, r, c))) return t('lockedTable');
+  return undefined;
 }
 
 function renderTabs() {
@@ -154,7 +173,12 @@ function renderSheet() {
       td.dataset.addr = addr;
       if (cell?.t === 'n') td.classList.add('num');
       if (cell?.f) td.title = '=' + cell.f;
-      td.contentEditable = editing ? 'plaintext-only' : 'false';
+      const locked = editing ? lockReason(addr) : undefined;
+      if (locked) {
+        td.classList.add('locked');
+        td.title = locked;
+      }
+      td.contentEditable = editing && !locked ? 'plaintext-only' : 'false';
       tr.append(td);
     }
     return tr;
@@ -192,11 +216,15 @@ function renderSheet() {
   // Cell editing: show raw formula while focused, store on blur.
   // Mark dirty while typing, so Ctrl+S works before leaving the cell.
   table.addEventListener('input', () => markDirty());
+  table.addEventListener('dblclick', (e) => {
+    const td = (e.target as HTMLElement).closest<HTMLElement>('td.locked');
+    if (td) showToast(td.title);
+  });
   table.addEventListener('focusin', (e) => {
     const td = e.target as HTMLElement;
     if (!editing || td.tagName !== 'TD') return;
     const cell = currentSheet()[td.dataset.addr!] as XLSX.CellObject | undefined;
-    td.dataset.before = cell?.f ? '=' + cell.f : cell?.v == null ? '' : String(cell.v);
+    td.dataset.before = cellEditText(cell);
     td.textContent = td.dataset.before;
   });
   table.addEventListener('focusout', (e) => {
@@ -234,14 +262,10 @@ function renderSheet() {
   table.style.setProperty('--head-h', `${headRow.offsetHeight}px`);
 
   const clipped = totalRows > MAX_ROWS || range.e.c > lastCol;
-  showBanner(
-    clipped
-      ? t('bigSheet', MAX_ROWS, MAX_COLS)
-      : editing && ext !== 'csv'
-        ? t('sheetEditBanner')
-        : '',
-    clipped ? 'info' : 'warn',
-  );
+  const notes = clipped ? [t('bigSheet', MAX_ROWS, MAX_COLS)] : [];
+  // The .xls writer has no formulas: it stores their last values.
+  if (editing && !csv) notes.push(t(ext === 'xlsx' ? 'xlsxEditBanner' : ext === 'xls' ? 'xlsEditBanner' : 'sheetEditBanner'));
+  showBanner(notes.join(' '), editing && !csv && ext !== 'xlsx' ? 'warn' : 'info');
 }
 
 addRowBtn.addEventListener('click', () => {
@@ -258,29 +282,25 @@ addColBtn.addEventListener('click', () => {
 startViewer(
   {
     async render(bytes, init) {
+      const sheetBefore = wb?.SheetNames[activeSheet];
       ext = init.ext;
-      hadBom = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+      original = new Uint8Array(bytes);
+      csv = undefined;
+      locks = new Map();
       if (ext === 'csv') {
-        // Keep the original delimiter (Turkish Excel uses ';').
-        let text: string;
-        try {
-          text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-        } catch {
-          // Old Turkish Excel exports are Windows-1254. We save back as UTF-8 with BOM,
-          // which Excel also opens correctly.
-          text = new TextDecoder('windows-1254').decode(bytes);
-          hadBom = true;
-        }
-        const firstLine = text.split(/\r?\n/)[0];
-        const count = (ch: string) => firstLine.split(ch).length - 1;
-        csvSep = [';', '\t', ','].reduce((best, ch) => (count(ch) > count(best) ? ch : best), ',');
-        wb = XLSX.read(text, { type: 'string', FS: csvSep, raw: true } as XLSX.ParsingOptions);
+        csv = parseCsv(bytes);
+        const rows = csv.rows.map((r) => r.raw.map((raw) => csvValue(raw) || null));
+        wb = XLSX.utils.book_new(XLSX.utils.aoa_to_sheet(rows.length ? rows : [[null]]), 'Sheet1');
       } else {
         wb = XLSX.read(bytes, { type: 'array', cellFormula: true, cellNF: true, cellText: true });
+        if (ext === 'xlsx') locks = await readLocks(original, browserXml()).catch(() => new Map());
       }
-      activeSheet = 0;
+      date1904 = !!wb.Workbook?.WBProps?.date1904;
+      edits = new Map();
       editing = false;
-      sortCol = null;
+      activeSheet = 0;
+      if (init.reload) activeSheet = Math.max(0, wb.SheetNames.indexOf(sheetBefore ?? ''));
+      else sortCol = null;
       renderSheet();
     },
     setEditing(on) {
@@ -295,13 +315,31 @@ startViewer(
         writeCell(currentSheet(), td.dataset.addr, td.textContent ?? '');
         td.dataset.before = td.textContent ?? '';
       }
-      if (ext === 'csv') {
-        const text = XLSX.utils.sheet_to_csv(wb.Sheets[wb.SheetNames[0]], { FS: csvSep }) + '\n';
-        const body = new TextEncoder().encode(text);
-        const out = hadBom ? new Uint8Array([0xef, 0xbb, 0xbf, ...body]) : body;
-        return { base64: bytesToBase64(out) };
+      if (csv) {
+        const changes = new Map<number, Map<number, string>>();
+        for (const [addr, edit] of edits.get(wb.SheetNames[0]) ?? []) {
+          const { r, c } = XLSX.utils.decode_cell(addr);
+          if (!changes.has(r)) changes.set(r, new Map());
+          changes.get(r)!.set(c, edit.t === 's' ? edit.v : '');
+        }
+        return { base64: bytesToBase64(writeCsv(csv, changes)) };
       }
-      const bookType: XLSX.BookType = ext === 'xls' ? 'biff8' : ext === 'ods' ? 'ods' : 'xlsx';
+      if (ext === 'xlsx') {
+        // Copy first: typing can go on while the file is being built.
+        const snapshot: WorkbookEdits = new Map([...edits].map(([name, cells]) => [name, new Map(cells)]));
+        const source = original;
+        const formulas = () => {
+          const book = XLSX.read(source, { type: 'array', cellFormula: true, xlfn: true });
+          return (sheet: string, addr: string) => (book.Sheets[sheet]?.[addr] as XLSX.CellObject | undefined)?.f;
+        };
+        try {
+          return { base64: bytesToBase64(await patchXlsx(source, snapshot, formulas, browserXml())) };
+        } catch (e) {
+          throw new Error(t('xlsxSaveFailed', e instanceof Error ? e.message : String(e)));
+        }
+      }
+      // Older formats are rebuilt from the values and formulas.
+      const bookType: XLSX.BookType = ext === 'xls' ? 'biff8' : 'ods';
       const data = XLSX.write(wb, { type: 'array', bookType }) as ArrayBuffer;
       return { base64: bytesToBase64(new Uint8Array(data)) };
     },
